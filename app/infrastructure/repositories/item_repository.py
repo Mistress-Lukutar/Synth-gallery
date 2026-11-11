@@ -118,6 +118,25 @@ class ItemRepository(Repository):
             return dict(row)
         return None
 
+    def get_by_id_prefix(self, prefix: str) -> list[dict]:
+        '''Get items whose ID starts with the given prefix.
+
+        Used to resolve shortened deep-link URLs (copy links carry 12-char
+        id prefixes). The prefix may match items of other users, so the
+        caller must scope the results (e.g. to an accessible folder).
+
+        Args:
+            prefix: ID prefix (validated by the caller, no LIKE wildcards)
+
+        Returns:
+            List of item dicts
+        '''
+        cursor = self._execute(
+            "SELECT * FROM items WHERE id LIKE ? || '%'",
+            (prefix,),
+        )
+        return [dict(row) for row in cursor.fetchall()]
+
     # Items referenced as note covers are hidden from listings; they are
     # reachable directly and via the note's cover picker.
     _COVER_EXCLUSION_SQL = (

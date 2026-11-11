@@ -603,6 +603,8 @@
 <!-- Initial folder ID for init.js -->
 <script>
 window.INITIAL_FOLDER_ID = '{{ initial_folder_id }}';
+window.__DEEP_LINK_PHOTO_ID = '{{ deep_photo_id or "" }}';
+window.__DEEP_LINK_ALBUM_ID = '{{ deep_album_id or "" }}';
 window.__isAdmin = {{ 'true' if user and user.is_admin else 'false' }};
 </script>
 

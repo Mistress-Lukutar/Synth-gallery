@@ -5,6 +5,8 @@ Author: Mistress-Lukutar
 Date:   2026-10-27
 Version: v2.1.0
 '''
+import re
+
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -26,6 +28,64 @@ from app.infrastructure.services.encryption import dek_cache
 
 router = APIRouter()
 
+# Copy-link deep URLs carry shortened ids (12-char hex prefixes). Only
+# hex digits and dashes are accepted, so LIKE wildcards can't be injected.
+_FOLDER_ID_PREFIX_RE = re.compile(r'^[0-9a-fA-F-]{8,36}$')
+
+
+def _resolve_folder_id_prefix(
+    id_or_prefix: str,
+    user_id: int,
+    folder_repo: FolderRepository,
+    perm_service,
+) -> str | None:
+    '''Resolve a possibly shortened folder id to a full accessible id.
+
+    A full id that passed the permission check never reaches this helper.
+    A prefix resolves only when exactly one match is accessible to the
+    user; unknown or ambiguous prefixes resolve to None (403).
+    '''
+    if not _FOLDER_ID_PREFIX_RE.match(id_or_prefix):
+        return None
+    candidates = folder_repo.get_by_id_prefix(id_or_prefix)
+    accessible = [
+        f['id'] for f in candidates
+        if perm_service.can_access(f['id'], user_id)
+    ]
+    return accessible[0] if len(accessible) == 1 else None
+
+
+def _resolve_deep_link_photo(
+    photo_id: str,
+    folder_id: str,
+    item_repo: ItemRepository,
+    album_repo: AlbumRepository,
+) -> tuple[str | None, str | None]:
+    '''Resolve a possibly shortened photo id scoped to the linked folder.
+
+    The item must live in the folder directly or be a member of one of its
+    albums — both are covered by the folder's permission check. Returns
+    ``(full_item_id, containing_album_id)``; unknown or ambiguous prefixes
+    resolve to ``(None, None)`` and the client falls back to its own
+    search.
+    '''
+    if not _FOLDER_ID_PREFIX_RE.match(photo_id):
+        return None, None
+    resolved: tuple[str, str | None] | None = None
+    for item in item_repo.get_by_id_prefix(photo_id):
+        # Album membership wins: the lightbox then shows the album context
+        album_id = None
+        for candidate_id in album_repo.get_album_ids_for_item(item['id']):
+            album = album_repo.get_by_id(candidate_id)
+            if album and album['folder_id'] == folder_id:
+                album_id = candidate_id
+                break
+        if album_id or item['folder_id'] == folder_id:
+            if resolved is not None:
+                return None, None  # ambiguous prefix — let the client search
+            resolved = (item['id'], album_id)
+    return resolved or (None, None)
+
 templates = Jinja2Templates(directory=BASE_DIR / "app" / "templates")
 templates.env.globals["base_url"] = ROOT_PATH
 templates.env.globals["app_version"] = APP_VERSION
@@ -34,7 +94,7 @@ templates.env.globals["use_jxl"] = USE_JXL
 
 
 @router.get("/")
-def gallery(request: Request, folder_id: str = None):
+def gallery(request: Request, folder_id: str = None, photo_id: str = None):
     """Main page - SPA shell. Data loaded via API."""
     user = get_current_user(request)
 
@@ -63,7 +123,13 @@ def gallery(request: Request, folder_id: str = None):
 
         # Check permission if folder_id provided
         if initial_folder_id and not perm_service.can_access(initial_folder_id, user["id"]):
-            raise HTTPException(status_code=403, detail="Access denied")
+            # Shortened copy-link URLs carry a 12-char id prefix
+            resolved = _resolve_folder_id_prefix(
+                initial_folder_id, user["id"], folder_repo, perm_service
+            )
+            if not resolved:
+                raise HTTPException(status_code=403, detail="Access denied")
+            initial_folder_id = resolved
 
         if not initial_folder_id:
             default_folder_id = user_settings_service.get_default_folder(user["id"])
@@ -75,12 +141,27 @@ def gallery(request: Request, folder_id: str = None):
             if not initial_folder_id:
                 initial_folder_id = user_settings_service.create_default_folder(user["id"])
 
+        # Copy-link deep URLs carry shortened ids. Resolve the photo and its
+        # album server-side so the client opens the lightbox with one album
+        # fetch instead of searching every album in the folder.
+        deep_photo_id = None
+        deep_album_id = None
+        if photo_id and initial_folder_id:
+            deep_photo_id, deep_album_id = _resolve_deep_link_photo(
+                photo_id,
+                initial_folder_id,
+                ItemRepository(db),
+                AlbumRepository(db),
+            )
+
         return templates.TemplateResponse("gallery.html", {
             "request": request,
             "user": user,
             "folder_tree": folder_tree,
             "dek_in_cache": dek_cache.get(user["id"]) is not None,
             "initial_folder_id": initial_folder_id,
+            "deep_photo_id": deep_photo_id,
+            "deep_album_id": deep_album_id,
         })
     finally:
         db.close()

@@ -44,6 +44,36 @@
     let currentMediaType = null; // 'image' | 'video' | null (notes) — used by hotkeys
     let currentPhotos = [];
     let currentIndex = 0;
+
+    // Copy-link deep URLs carry 12-char id prefixes; full ids are UUIDs
+    const ID_PREFIX_LEN = 12;
+    const FULL_ID_LEN = 36;
+
+    // Resolve an id that may be a short prefix: exact match wins, otherwise
+    // a UNIQUE prefix matches. Returns the matched id or null (not found /
+    // ambiguous — never guess between several candidates).
+    function uniqueIdMatch(ids, query) {
+        if (!query) return null;
+        if (ids.indexOf(query) !== -1) return query;
+        if (query.length >= FULL_ID_LEN) return null;
+        const matches = ids.filter(id => id.startsWith(query));
+        return matches.length === 1 ? matches[0] : null;
+    }
+
+    // Index of the nav-order entry whose id matches exactly or via a unique
+    // prefix. Only real items count (markers/placeholders are skipped).
+    function findItemIndex(list, idQuery) {
+        if (!idQuery) return -1;
+        const isItem = p => p.type === 'item' || p.type === 'photo';
+        let idx = list.findIndex(p => isItem(p) && p.id === idQuery);
+        if (idx !== -1) return idx;
+        if (idQuery.length >= FULL_ID_LEN) return -1;
+        const matches = [];
+        list.forEach((p, i) => {
+            if (isItem(p) && p.id.startsWith(idQuery)) matches.push(i);
+        });
+        return matches.length === 1 ? matches[0] : -1;
+    }
     
     // Album context
     let albumContext = null; // { photos: [], index: 0 }
@@ -748,22 +778,24 @@
     let albumCache = new Map(); // Cache album data: albumId -> { photos, timestamp }
     const ALBUM_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
-    window.openPhoto = async function(photoId) {
+    window.openPhoto = async function(photoId, albumHintId) {
         if (!lightbox) init();
         if (!lightbox) return;
-        
-        // Check access permissions on the gallery item
+
+        // Check access permissions on the gallery item. photoId may be a
+        // short prefix (copy-link deep URLs), so resolve it against the
+        // rendered folder items first.
         const gallery = document.getElementById('gallery');
-        const galleryItem = gallery?.querySelector(`.gallery-item[data-item-id="${photoId}"]`);
-        
-        if (galleryItem) {
-            const access = galleryItem.dataset.access;
-            
-            if (access === 'denied') {
+        const domItemIds = Array.from(gallery?.querySelectorAll('.gallery-item[data-item-id]') || [])
+            .map(el => el.dataset.itemId);
+        const domMatch = uniqueIdMatch(domItemIds, photoId);
+        if (domMatch) {
+            const galleryItem = gallery.querySelector(`.gallery-item[data-item-id="${domMatch}"]`);
+            if (galleryItem && galleryItem.dataset.access === 'denied') {
                 return;
             }
         }
-        
+
         // Check if clicked item is an album (not a photo)
         const clickedAlbum = gallery?.querySelector(`.gallery-item[data-album-id="${photoId}"]`);
         if (clickedAlbum) {
@@ -773,29 +805,57 @@
                 return;
             }
         }
-        
+
+        // Deep links may carry an album hint (?album_id=<prefix>): resolve
+        // it against the album cards in the folder view.
+        let hintAlbumId = null;
+        if (albumHintId) {
+            const albumElIds = Array.from(gallery?.querySelectorAll('.gallery-item[data-item-type="album"]') || [])
+                .map(el => el.dataset.albumId);
+            hintAlbumId = uniqueIdMatch(albumElIds, albumHintId);
+        }
+
         // Build flat navigation order (quick, without waiting for album fetches)
         flatNavOrder = buildFlatNavOrder();
-        
-        // Find current item in flat order - Phase 5: support polymorphic items
-        currentNavIndex = flatNavOrder.findIndex(p => p.id === photoId && (p.type === 'item' || p.type === 'photo'));
-        
-        // If not found, it may live inside an album that is rendered as a card
-        // in the folder view (deep links: ?folder_id=...&photo_id=...). Search
-        // every album in the folder, expanding them into the nav order as needed.
+
+        // Find current item in flat order (exact id or unique prefix)
+        currentNavIndex = findItemIndex(flatNavOrder, photoId);
+
+        // If not found, expand the hinted album first (deep links carry it)
+        if (currentNavIndex === -1 && hintAlbumId) {
+            const placeholderIndex = flatNavOrder.findIndex(p => p.type === 'album_placeholder' && p.albumId === hintAlbumId);
+            if (placeholderIndex >= 0) {
+                await expandAlbumInNavOrder(hintAlbumId, placeholderIndex);
+            }
+            currentNavIndex = findItemIndex(flatNavOrder, photoId);
+        }
+
+        // If still not found, search every album in the folder (deep links
+        // without an album hint: the photo may live in any of them).
         if (currentNavIndex === -1) {
             const albumItems = gallery?.querySelectorAll('.gallery-item[data-item-type="album"]') || [];
             for (const albumItem of albumItems) {
                 const albumId = albumItem.dataset.albumId;
-                if (!albumId) continue;
+                if (!albumId || albumId === hintAlbumId) continue;
                 const placeholderIndex = flatNavOrder.findIndex(p => p.type === 'album_placeholder' && p.albumId === albumId);
                 if (placeholderIndex < 0) continue;
                 const photos = await expandAlbumInNavOrder(albumId, placeholderIndex);
                 if (!photos) continue;
                 // Re-find item after expansion
-                currentNavIndex = flatNavOrder.findIndex(p => p.id === photoId && (p.type === 'item' || p.type === 'photo'));
+                currentNavIndex = findItemIndex(flatNavOrder, photoId);
                 if (currentNavIndex !== -1) break;
             }
+        }
+
+        // Resolve a short prefix to the full id — everything downstream
+        // (URL, loadPhoto) consumes full ids only.
+        if (currentNavIndex !== -1) {
+            photoId = flatNavOrder[currentNavIndex].id;
+        } else if (photoId.length < FULL_ID_LEN) {
+            // A short id matching nothing in this folder can't be loaded
+            // (the item API takes full ids) — don't open a broken lightbox.
+            console.warn('[lightbox] Could not resolve short photo id:', photoId);
+            return;
         }
         
         // If still not found, add as standalone - Phase 5: polymorphic item
@@ -830,9 +890,15 @@
             currentImageLoadController = null;
         }
 
-        // Update URL with photo_id without reloading page
+        // Update URL with photo_id (and album_id when in album context)
+        // without reloading page
         const url = new URL(window.location.href);
         url.searchParams.set('photo_id', photoId);
+        if (albumContext && albumContext.albumId) {
+            url.searchParams.set('album_id', albumContext.albumId);
+        } else {
+            url.searchParams.delete('album_id');
+        }
         window.history.pushState({ photoId: photoId }, '', url.toString());
 
         await window.loadPhoto(currentPhotoId);
@@ -1386,16 +1452,25 @@
         
         const externalHost = window.SYNTH_EXTERNAL_HOST;
         const baseUrl = window.SYNTH_BASE_URL || '';
-        
-        let link;
-        const folderId = window.currentFolderId;
-        if (externalHost) {
-            link = `https://${externalHost}${baseUrl}/?photo_id=${photoId}`;
-        } else {
-            link = `${window.location.origin}${baseUrl}/?photo_id=${photoId}`;
+
+        // Copy-link URLs carry 12-char id prefixes (resolved on the server
+        // for the folder and on the client for photo/album when opened).
+        const shortId = (id) => (id ? id.slice(0, ID_PREFIX_LEN) : null);
+        const params = new URLSearchParams();
+        params.set('photo_id', shortId(photoId));
+        if (window.currentFolderId) {
+            params.set('folder_id', shortId(window.currentFolderId));
         }
-        if (folderId) {
-            link += `&folder_id=${folderId}`;
+        if (albumContext && albumContext.albumId) {
+            params.set('album_id', shortId(albumContext.albumId));
+        }
+
+        const query = params.toString();
+        let link;
+        if (externalHost) {
+            link = `https://${externalHost}${baseUrl}/?${query}`;
+        } else {
+            link = `${window.location.origin}${baseUrl}/?${query}`;
         }
         
         const copied = await _copyToClipboard(link);
@@ -1428,5 +1503,10 @@
     document.addEventListener('DOMContentLoaded', () => {
         init();
     });
+
+    // Jest exports (inert in the browser)
+    if (typeof module !== 'undefined' && module.exports) {
+        module.exports = { uniqueIdMatch, findItemIndex, ID_PREFIX_LEN, FULL_ID_LEN };
+    }
 
 })();

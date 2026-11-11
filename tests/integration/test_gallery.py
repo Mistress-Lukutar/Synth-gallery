@@ -47,12 +47,86 @@ class TestGalleryView:
     ):
         """Gallery without folder_id should return SPA shell with default folder."""
         response = authenticated_client.get("/", follow_redirects=False)
-        
+
         # SPA shell returned (no redirect needed)
         assert response.status_code == 200
         # Should contain INITIAL_FOLDER_ID variable for SPA to load
         assert "INITIAL_FOLDER_ID" in response.text
-    
+
+
+class TestDeepLinkResolution:
+    """Copy-link deep URLs carry 12-char id prefixes; the gallery route
+    resolves them server-side into full ids + containing album."""
+
+    def test_short_folder_and_photo_ids_resolve(
+        self,
+        authenticated_client: TestClient,
+        test_folder: str,
+        uploaded_photo: dict
+    ):
+        """Short folder_id/photo_id resolve to full ids in the page."""
+        response = authenticated_client.get(
+            f"/?folder_id={test_folder[:12]}&photo_id={uploaded_photo['id'][:12]}"
+        )
+
+        assert response.status_code == 200
+        assert f"window.__DEEP_LINK_PHOTO_ID = '{uploaded_photo['id']}'" in response.text
+        assert f"window.INITIAL_FOLDER_ID = '{test_folder}'" in response.text
+
+    def test_short_photo_id_resolves_album_membership(
+        self,
+        authenticated_client: TestClient,
+        test_folder: str,
+        uploaded_photo: dict,
+        csrf_token: str
+    ):
+        """A photo inside an album resolves with its album id."""
+        response = authenticated_client.post(
+            "/api/albums",
+            json={
+                "name": "Deep Link Album",
+                "folder_id": test_folder,
+                "item_ids": [uploaded_photo["id"]]
+            },
+            headers={"X-CSRF-Token": csrf_token}
+        )
+        assert response.status_code == 200
+        album_id = response.json()["album_id"]
+
+        response = authenticated_client.get(
+            f"/?folder_id={test_folder[:12]}&photo_id={uploaded_photo['id'][:12]}"
+        )
+
+        assert response.status_code == 200
+        assert f"window.__DEEP_LINK_PHOTO_ID = '{uploaded_photo['id']}'" in response.text
+        assert f"window.__DEEP_LINK_ALBUM_ID = '{album_id}'" in response.text
+
+    def test_unknown_photo_prefix_falls_back_to_client(
+        self,
+        authenticated_client: TestClient,
+        test_folder: str
+    ):
+        """An unresolvable photo prefix leaves deep-link vars empty."""
+        response = authenticated_client.get(
+            f"/?folder_id={test_folder[:12]}&photo_id=000000000000"
+        )
+
+        assert response.status_code == 200
+        assert "window.__DEEP_LINK_PHOTO_ID = ''" in response.text
+
+    def test_full_ids_still_resolve(
+        self,
+        authenticated_client: TestClient,
+        test_folder: str,
+        uploaded_photo: dict
+    ):
+        """Full-id deep links keep working (and get the album hint slot)."""
+        response = authenticated_client.get(
+            f"/?folder_id={test_folder}&photo_id={uploaded_photo['id']}"
+        )
+
+        assert response.status_code == 200
+        assert f"window.__DEEP_LINK_PHOTO_ID = '{uploaded_photo['id']}'" in response.text
 class TestFileAccessControl:
     """Test file access permissions."""
     

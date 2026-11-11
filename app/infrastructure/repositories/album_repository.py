@@ -264,3 +264,18 @@ class AlbumRepository(Repository):
             (folder_id,),
         )
         return {row['item_id'] for row in cursor.fetchall()}
+
+    def get_album_ids_for_item(self, item_id: str) -> list[str]:
+        '''Get IDs of all albums containing the item.
+
+        Args:
+            item_id: Item ID
+
+        Returns:
+            List of album IDs (album_items junction rows)
+        '''
+        cursor = self._execute(
+            'SELECT album_id FROM album_items WHERE item_id = ?',
+            (item_id,),
+        )
+        return [row['album_id'] for row in cursor.fetchall()]

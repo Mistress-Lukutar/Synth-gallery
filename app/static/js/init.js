@@ -8,7 +8,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // Set current folder ID from URL
     const urlParams = new URLSearchParams(window.location.search);
     window.currentFolderId = urlParams.get('folder_id');
-    const photoId = urlParams.get('photo_id');
+    // Copy-link deep URLs carry shortened ids; the server resolves them at
+    // page render (full ids + containing album), which lets the lightbox
+    // open with a single album fetch instead of searching the whole folder.
+    const photoId = window.__DEEP_LINK_PHOTO_ID || urlParams.get('photo_id');
+    const albumId = window.__DEEP_LINK_ALBUM_ID || urlParams.get('album_id');
 
     // Deep link with an anchor (?photo_id=...#heading): navigateToFolder
     // rewrites the URL without the hash, so hand it to the note viewer now.
@@ -32,7 +36,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     // Wait a bit for gallery to render, then open photo
                     setTimeout(() => {
                         if (typeof window.openPhoto === 'function') {
-                            window.openPhoto(photoId);
+                            window.openPhoto(photoId, albumId);
                         }
                     }, 300);
                 });
@@ -45,7 +49,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (document.getElementById('gallery')) {
                     if (photoId) {
                         navigateToFolder(window.INITIAL_FOLDER_ID, 'replace').then(() => {
-                            setTimeout(() => window.openPhoto?.(photoId), 300);
+                            setTimeout(() => window.openPhoto?.(photoId, albumId), 300);
                         });
                     } else {
                         navigateToFolder(window.INITIAL_FOLDER_ID, 'replace');

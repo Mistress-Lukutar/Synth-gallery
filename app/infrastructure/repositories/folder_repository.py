@@ -63,6 +63,25 @@ class FolderRepository(Repository):
         )
         return self._row_to_dict(cursor.fetchone())
 
+    def get_by_id_prefix(self, prefix: str) -> list[dict]:
+        '''Get folders whose ID starts with the given prefix.
+
+        Used to resolve shortened deep-link URLs (copy links carry 12-char
+        id prefixes). The prefix may match folders of other users, so the
+        caller must filter the results by access permission.
+
+        Args:
+            prefix: ID prefix (validated by the caller, no LIKE wildcards)
+
+        Returns:
+            List of folder dicts
+        '''
+        cursor = self._execute(
+            "SELECT * FROM folders WHERE id LIKE ? || '%'",
+            (prefix,),
+        )
+        return [dict(row) for row in cursor.fetchall()]
+
     def update(self, folder_id: str, name: Optional[str] = None) -> bool:
         '''Update folder name.
 
