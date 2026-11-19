@@ -32,9 +32,14 @@
         return words.join(' ') + ' ';
     }
 
-    // Tag autocomplete endpoint URL.
-    function buildTagSearchApiUrl(baseUrl, query, limit = 50) {
-        return `${baseUrl}/api/tags/search?q=${encodeURIComponent(query)}&limit=${limit}`;
+    // Tag autocomplete endpoint URL. With folderId, counts are scoped to
+    // that folder (live-computed) instead of the global usage count.
+    function buildTagSearchApiUrl(baseUrl, query, limit = 50, folderId = null) {
+        let url = `${baseUrl}/api/tags/search?q=${encodeURIComponent(query)}&limit=${limit}`;
+        if (folderId) {
+            url += `&folder_id=${encodeURIComponent(folderId)}`;
+        }
+        return url;
     }
 
     // Gallery search endpoint URL.
@@ -190,8 +195,9 @@
 
             if (searchWord.length < 2) return;
 
-            // Fetch matching tags from new API
-            const resp = await fetch(buildTagSearchApiUrl(getBaseUrl(), searchWord));
+            // Fetch matching tags from new API (counts scoped to the
+            // folder the search is running in)
+            const resp = await fetch(buildTagSearchApiUrl(getBaseUrl(), searchWord, 50, window.currentFolderId));
             if (!resp.ok) return;
 
             const data = await resp.json();

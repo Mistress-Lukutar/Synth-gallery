@@ -113,13 +113,19 @@ def get_tag_categories():
 @router.get("/api/tags/search")
 def search_tags(
     q: str = Query(..., min_length=1),
-    limit: int = Query(50, ge=1, le=100)
+    limit: int = Query(50, ge=1, le=100),
+    folder_id: Optional[str] = None,
 ):
-    """Search tags with usage count."""
+    """Search tags with usage count.
+
+    With folder_id, counts are scoped to media items in that folder
+    (live-computed, matching the tag search scope) instead of the
+    global usage_count.
+    """
     db = create_connection()
     try:
         service = _tag_service(db)
-        return {"tags": service.search_tags(q, limit)}
+        return {"tags": service.search_tags(q, limit, folder_id=folder_id)}
     finally:
         db.close()
 

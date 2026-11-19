@@ -59,6 +59,23 @@ describe('buildTagSearchApiUrl', () => {
         expect(buildTagSearchApiUrl('/synth', 'x', 10))
             .toBe('/synth/api/tags/search?q=x&limit=10');
     });
+
+    test('appends a folder_id when one is passed', () => {
+        expect(buildTagSearchApiUrl('', 'fox', 50, 'abc123'))
+            .toBe('/api/tags/search?q=fox&limit=50&folder_id=abc123');
+    });
+
+    test('encodes the folder_id', () => {
+        expect(buildTagSearchApiUrl('', 'fox', 50, 'folder 1'))
+            .toBe('/api/tags/search?q=fox&limit=50&folder_id=folder%201');
+    });
+
+    test('omits folder_id when empty or null', () => {
+        expect(buildTagSearchApiUrl('', 'fox', 50, ''))
+            .toBe('/api/tags/search?q=fox&limit=50');
+        expect(buildTagSearchApiUrl('', 'fox', 50, null))
+            .toBe('/api/tags/search?q=fox&limit=50');
+    });
 });
 
 describe('buildSearchApiUrl', () => {

@@ -338,6 +338,30 @@ class TagsRepository(Repository):
         """, (f"%{query}%", query, f"{query}%", limit))
         return [dict(row) for row in cursor.fetchall()]
 
+    def get_usage_counts_in_folder(self, tag_ids: List[int], folder_id: str) -> Dict[int, int]:
+        """Live per-tag usage counts scoped to one folder.
+
+        Mirrors the scoping of search_items_by_tags (media items in the exact
+        folder, note covers excluded), so suggestion counts match what a tag
+        search in that folder actually returns.
+        """
+        if not tag_ids:
+            return {}
+        placeholders = ','.join('?' * len(tag_ids))
+        cursor = self._execute(f"""
+            SELECT it.tag_id, COUNT(DISTINCT it.item_id) AS count
+            FROM item_tags it
+            JOIN items i ON i.id = it.item_id
+            WHERE it.tag_id IN ({placeholders})
+              AND i.folder_id = ?
+              AND i.type = 'media'
+              AND i.id NOT IN (
+                  SELECT cover_item_id FROM item_texts WHERE cover_item_id IS NOT NULL
+              )
+            GROUP BY it.tag_id
+        """, (*tag_ids, folder_id))
+        return {row["tag_id"]: row["count"] for row in cursor.fetchall()}
+
     # ========================================================================
     # Item Tags - Materialized explicit + implied
     # ========================================================================

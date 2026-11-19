@@ -553,11 +553,27 @@ class TagService:
     # Search
     # ========================================================================
 
-    def search_tags(self, query: str, limit: int = 10) -> List[Dict]:
-        """Search tags with usage count."""
+    def search_tags(self, query: str, limit: int = 10,
+                    folder_id: Optional[str] = None) -> List[Dict]:
+        """Search tags with usage count.
+
+        With folder_id, counts are live-computed for media items in that
+        folder (the same scope a tag search operates on) instead of the
+        global materialized usage_count, and results are re-sorted by the
+        scoped count. Tags with zero matches stay in the list — they are
+        still useful for negative searches.
+        """
         if not query or len(query) < 2:
             return []
-        return self.tags.search(query, limit)
+        results = self.tags.search(query, limit)
+        if folder_id:
+            counts = self.tags.get_usage_counts_in_folder(
+                [t["id"] for t in results], folder_id
+            )
+            for tag in results:
+                tag["count"] = counts.get(tag["id"], 0)
+            results.sort(key=lambda t: (-t["count"], t["name"]))
+        return results
 
     def parse_search_query(self, query: str) -> Tuple[List[str], List[str]]:
         """Parse search query into include and exclude tags.

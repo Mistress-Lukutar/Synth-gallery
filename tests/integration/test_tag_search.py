@@ -17,7 +17,13 @@ is covered here:
 import pytest
 from fastapi.testclient import TestClient
 
-from app.infrastructure.repositories import TagsRepository
+from app.infrastructure.repositories import (
+    FolderRepository,
+    ItemMediaRepository,
+    ItemRepository,
+    ItemTextRepository,
+    TagsRepository,
+)
 
 
 @pytest.fixture(scope="function")
@@ -84,3 +90,142 @@ class TestTagListEndpoint:
         data = resp.json()
         assert len(data["items"]) == 1
         assert data["total"] == 3
+
+
+class TestTagSearchFolderScope:
+    """With folder_id the suggestion counts are live-computed for media
+    items in that folder — the same scope a tag search in it operates on —
+    instead of the materialized usage_count (which drifts upward because
+    cascade-deleted items never decrement it)."""
+
+    def _seed_media(self, db_connection, folder_id, user_id, title, tag_ids):
+        item_id = ItemRepository(db_connection).create(
+            item_type="media",
+            folder_id=folder_id,
+            user_id=user_id,
+            title=title,
+        )
+        ItemMediaRepository(db_connection).create(
+            item_id,
+            media_type="image",
+            original_name=f"{title}.jpg",
+            content_type="image/jpeg",
+            width=100,
+            height=100,
+            thumb_width=280,
+            thumb_height=100,
+        )
+        for tid in tag_ids:
+            db_connection.execute(
+                "INSERT OR IGNORE INTO item_tags (item_id, tag_id, is_explicit) "
+                "VALUES (?, ?, 1)",
+                (item_id, tid),
+            )
+        db_connection.commit()
+        return item_id
+
+    def _tag_ids_by_name(self, db_connection) -> dict:
+        rows = db_connection.execute("SELECT id, name FROM tags").fetchall()
+        return {row["name"]: row["id"] for row in rows}
+
+    def test_counts_scoped_to_folder(
+        self, authenticated_client, db_connection, test_user, test_folder, sample_tags
+    ):
+        tag_ids = self._tag_ids_by_name(db_connection)
+        other_folder = FolderRepository(db_connection).create("Other", test_user["id"])
+
+        # test_folder: two fox, one wolf; other folder: one fox.
+        self._seed_media(db_connection, test_folder, test_user["id"], "a1", [tag_ids["fox"]])
+        self._seed_media(db_connection, test_folder, test_user["id"], "a2", [tag_ids["fox"]])
+        self._seed_media(db_connection, test_folder, test_user["id"], "a3", [tag_ids["wolf"]])
+        self._seed_media(db_connection, other_folder, test_user["id"], "b1", [tag_ids["fox"]])
+
+        resp = authenticated_client.get(
+            "/api/tags/search", params={"q": "fo", "folder_id": test_folder})
+        assert resp.status_code == 200
+        counts = {t["name"]: t["count"] for t in resp.json()["tags"]}
+        assert counts["fox"] == 2
+        # zero-match tags stay listed (usable for negative searches)
+        assert counts["fox_terrier"] == 0
+        assert counts["night_fox"] == 0
+
+        resp = authenticated_client.get(
+            "/api/tags/search", params={"q": "wo", "folder_id": test_folder})
+        counts = {t["name"]: t["count"] for t in resp.json()["tags"]}
+        assert counts["wolf"] == 1
+
+        resp = authenticated_client.get(
+            "/api/tags/search", params={"q": "fox", "folder_id": other_folder})
+        counts = {t["name"]: t["count"] for t in resp.json()["tags"]}
+        assert counts["fox"] == 1
+
+    def test_results_sorted_by_folder_count(
+        self, authenticated_client, db_connection, test_user, test_folder, sample_tags
+    ):
+        tag_ids = self._tag_ids_by_name(db_connection)
+        self._seed_media(db_connection, test_folder, test_user["id"], "a1", [tag_ids["fox"]])
+        self._seed_media(db_connection, test_folder, test_user["id"], "a2", [tag_ids["fox"]])
+        self._seed_media(db_connection, test_folder, test_user["id"], "a3", [tag_ids["wolf"]])
+
+        resp = authenticated_client.get(
+            "/api/tags/search", params={"q": "fo", "folder_id": test_folder})
+        names = [t["name"] for t in resp.json()["tags"]]
+        # count desc, ties alphabetical
+        assert names == ["fox", "fox_terrier", "night_fox"]
+
+    def test_notes_and_note_covers_not_counted(
+        self, authenticated_client, db_connection, test_user, test_folder, sample_tags
+    ):
+        tag_ids = self._tag_ids_by_name(db_connection)
+        # A tagged media item serving as a note cover is excluded, like the
+        # search itself excludes it.
+        cover_id = self._seed_media(
+            db_connection, test_folder, test_user["id"], "cover", [tag_ids["fox"]])
+        note_id = ItemRepository(db_connection).create(
+            item_type="note", folder_id=test_folder,
+            user_id=test_user["id"], title="note.txt",
+        )
+        ItemTextRepository(db_connection).create(
+            note_id, content_type="text/plain",
+            original_name="note.txt", char_count=4, line_count=1,
+        )
+        db_connection.execute(
+            "UPDATE item_texts SET cover_item_id = ? WHERE item_id = ?",
+            (cover_id, note_id),
+        )
+        # Notes are not media — tagging one must not inflate the count.
+        tagged_note = ItemRepository(db_connection).create(
+            item_type="note", folder_id=test_folder,
+            user_id=test_user["id"], title="tagged.txt",
+        )
+        ItemTextRepository(db_connection).create(
+            tagged_note, content_type="text/plain",
+            original_name="tagged.txt", char_count=4, line_count=1,
+        )
+        db_connection.execute(
+            "INSERT INTO item_tags (item_id, tag_id, is_explicit) VALUES (?, ?, 1)",
+            (tagged_note, tag_ids["fox"]),
+        )
+        db_connection.commit()
+
+        resp = authenticated_client.get(
+            "/api/tags/search", params={"q": "fox", "folder_id": test_folder})
+        counts = {t["name"]: t["count"] for t in resp.json()["tags"]}
+        assert counts["fox"] == 0
+
+    def test_without_folder_id_keeps_materialized_counts(
+        self, authenticated_client, db_connection, test_user, test_folder, sample_tags
+    ):
+        tag_ids = self._tag_ids_by_name(db_connection)
+        self._seed_media(db_connection, test_folder, test_user["id"], "a1", [tag_ids["fox"]])
+        # Simulate the drift: the materialized counter says 99 while the
+        # folder actually holds one tagged item.
+        db_connection.execute("UPDATE tags SET usage_count = 99 WHERE name = 'fox'")
+        db_connection.commit()
+
+        resp = authenticated_client.get("/api/tags/search", params={"q": "fox"})
+        assert resp.json()["tags"][0]["count"] == 99
+
+        resp = authenticated_client.get(
+            "/api/tags/search", params={"q": "fox", "folder_id": test_folder})
+        assert resp.json()["tags"][0]["count"] == 1
