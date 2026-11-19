@@ -557,11 +557,13 @@ class TagService:
                     folder_id: Optional[str] = None) -> List[Dict]:
         """Search tags with usage count.
 
-        With folder_id, counts are live-computed for media items in that
-        folder (the same scope a tag search operates on) instead of the
-        global materialized usage_count, and results are re-sorted by the
-        scoped count. Tags with zero matches stay in the list — they are
-        still useful for negative searches.
+        Counts are live-computed from item_tags (the materialized
+        tags.usage_count column is gone). With folder_id the counts are
+        scoped to media items in that folder — the same scope a tag search
+        operates on — so the number matches what the search will return.
+        Ranking: relevance group (exact match, prefix, contains) first,
+        then count descending, then name. Tags with zero matches stay in
+        the list — they are still useful for negative searches.
         """
         if not query or len(query) < 2:
             return []
@@ -570,9 +572,26 @@ class TagService:
             counts = self.tags.get_usage_counts_in_folder(
                 [t["id"] for t in results], folder_id
             )
-            for tag in results:
-                tag["count"] = counts.get(tag["id"], 0)
-            results.sort(key=lambda t: (-t["count"], t["name"]))
+        else:
+            counts = {t["id"]: t.get("usage_count", 0) for t in results}
+
+        q = query.lower()
+
+        def rank(tag: Dict) -> tuple:
+            name = tag["name"].lower()
+            if name == q:
+                group = 0
+            elif name.startswith(q):
+                group = 1
+            else:
+                group = 2
+            return (group, -counts.get(tag["id"], 0), tag["name"])
+
+        results.sort(key=rank)
+        results = results[:limit]
+        for tag in results:
+            tag["count"] = counts.get(tag["id"], 0)
+            tag.pop("usage_count", None)
         return results
 
     def parse_search_query(self, query: str) -> Tuple[List[str], List[str]]:

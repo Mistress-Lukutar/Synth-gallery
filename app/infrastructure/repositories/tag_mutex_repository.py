@@ -18,9 +18,18 @@ class TagMutexRepository(Repository):
     MIN_USAGE = 10
 
     def rebuild_all(self) -> None:
-        """Recalculate phi for all frequent tag pairs and repopulate table."""
-        cursor = self._execute("SELECT id, usage_count FROM tags WHERE usage_count >= ?", (self.MIN_USAGE,))
-        tags = {row["id"]: row["usage_count"] for row in cursor.fetchall()}
+        """Recalculate phi for all frequent tag pairs and repopulate table.
+
+        Usage counts are live-computed from item_tags (COUNT(*) is exact:
+        UNIQUE(item_id, tag_id)); using the drifted usage_count used to
+        make n10/n01 go negative for popular tags.
+        """
+        cursor = self._execute(
+            "SELECT tag_id, COUNT(*) AS cnt FROM item_tags "
+            "GROUP BY tag_id HAVING COUNT(*) >= ?",
+            (self.MIN_USAGE,),
+        )
+        tags = {row["tag_id"]: row["cnt"] for row in cursor.fetchall()}
         tag_ids = sorted(tags.keys())
         if len(tag_ids) < 2:
             self._execute("DELETE FROM tag_mutex_pairs WHERE is_auto = 1")

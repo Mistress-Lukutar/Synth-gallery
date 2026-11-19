@@ -93,10 +93,9 @@ class TestTagListEndpoint:
 
 
 class TestTagSearchFolderScope:
-    """With folder_id the suggestion counts are live-computed for media
-    items in that folder — the same scope a tag search in it operates on —
-    instead of the materialized usage_count (which drifts upward because
-    cascade-deleted items never decrement it)."""
+    """Suggestion counts are live-computed from item_tags. With folder_id
+    they are scoped to media items in that folder — the same scope a tag
+    search in it operates on."""
 
     def _seed_media(self, db_connection, folder_id, user_id, title, tag_ids):
         item_id = ItemRepository(db_connection).create(
@@ -213,19 +212,18 @@ class TestTagSearchFolderScope:
         counts = {t["name"]: t["count"] for t in resp.json()["tags"]}
         assert counts["fox"] == 0
 
-    def test_without_folder_id_keeps_materialized_counts(
+    def test_global_counts_are_live(
         self, authenticated_client, db_connection, test_user, test_folder, sample_tags
     ):
+        """Without folder_id the count is the live global usage: real
+        item_tags rows, not a stored counter."""
         tag_ids = self._tag_ids_by_name(db_connection)
         self._seed_media(db_connection, test_folder, test_user["id"], "a1", [tag_ids["fox"]])
-        # Simulate the drift: the materialized counter says 99 while the
-        # folder actually holds one tagged item.
-        db_connection.execute("UPDATE tags SET usage_count = 99 WHERE name = 'fox'")
-        db_connection.commit()
+        self._seed_media(db_connection, test_folder, test_user["id"], "a2", [tag_ids["fox"]])
 
         resp = authenticated_client.get("/api/tags/search", params={"q": "fox"})
-        assert resp.json()["tags"][0]["count"] == 99
+        assert resp.json()["tags"][0]["count"] == 2
 
         resp = authenticated_client.get(
             "/api/tags/search", params={"q": "fox", "folder_id": test_folder})
-        assert resp.json()["tags"][0]["count"] == 1
+        assert resp.json()["tags"][0]["count"] == 2

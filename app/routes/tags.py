@@ -118,9 +118,9 @@ def search_tags(
 ):
     """Search tags with usage count.
 
-    With folder_id, counts are scoped to media items in that folder
-    (live-computed, matching the tag search scope) instead of the
-    global usage_count.
+    Counts are live-computed from item_tags. With folder_id they are
+    scoped to media items in that folder (matching the tag search scope)
+    instead of the global count.
     """
     db = create_connection()
     try:

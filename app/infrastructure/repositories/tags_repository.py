@@ -84,25 +84,25 @@ class TagsRepository(Repository):
     def get_by_id(self, tag_id: int) -> Optional[Dict]:
         """Get tag by ID with category info."""
         cursor = self._execute("""
-            SELECT t.id, t.name, t.category_id, t.usage_count, t.description, t.created_at,
+            SELECT t.id, t.name, t.category_id, t.description, t.created_at,
                    c.name as category_name, c.color as category_color, c.slug as category_slug
             FROM tags t
             LEFT JOIN tag_categories c ON t.category_id = c.id
             WHERE t.id = ?
         """, (tag_id,))
         row = cursor.fetchone()
-        return dict(row) if row else None
+        return self._attach_usage_counts([dict(row)])[0] if row else None
 
     def get_by_name(self, name: str) -> List[Dict]:
         """Get tags by exact name."""
         cursor = self._execute("""
-            SELECT t.id, t.name, t.category_id, t.usage_count, t.description, t.created_at,
+            SELECT t.id, t.name, t.category_id, t.description, t.created_at,
                    c.name as category_name, c.color as category_color
             FROM tags t
             LEFT JOIN tag_categories c ON t.category_id = c.id
             WHERE t.name = ?
         """, (name,))
-        return [dict(row) for row in cursor.fetchall()]
+        return self._attach_usage_counts([dict(row) for row in cursor.fetchall()])
 
     def get_by_names(self, names: List[str]) -> Dict[str, List[Dict]]:
         """Batch fetch tags by exact names.
@@ -116,7 +116,7 @@ class TagsRepository(Repository):
         unique = list(dict.fromkeys(names))
         placeholders = ','.join('?' * len(unique))
         cursor = self._execute(f"""
-            SELECT t.id, t.name, t.category_id, t.usage_count, t.description, t.created_at,
+            SELECT t.id, t.name, t.category_id, t.description, t.created_at,
                    c.name as category_name, c.color as category_color
             FROM tags t
             LEFT JOIN tag_categories c ON t.category_id = c.id
@@ -125,6 +125,8 @@ class TagsRepository(Repository):
         result: Dict[str, List[Dict]] = {}
         for row in cursor.fetchall():
             result.setdefault(row["name"], []).append(dict(row))
+        for rows in result.values():
+            self._attach_usage_counts(rows)
         return result
 
     def get_tags_by_ids(self, tag_ids: List[int]) -> List[Dict]:
@@ -133,19 +135,21 @@ class TagsRepository(Repository):
             return []
         placeholders = ','.join('?' * len(tag_ids))
         cursor = self._execute(f"""
-            SELECT t.id, t.name, t.category_id, t.usage_count, t.description, t.created_at,
+            SELECT t.id, t.name, t.category_id, t.description, t.created_at,
                    c.name as category_name, c.color as category_color
             FROM tags t
             LEFT JOIN tag_categories c ON t.category_id = c.id
             WHERE t.id IN ({placeholders})
         """, tuple(tag_ids))
-        return [dict(row) for row in cursor.fetchall()]
+        return self._attach_usage_counts([dict(row) for row in cursor.fetchall()])
 
     def list_tags(self, query: Optional[str] = None, limit: Optional[int] = 50,
                   offset: int = 0, category_id: Optional[int] = None) -> List[Dict]:
-        """Get paginated tag list with category info and usage count.
+        """Get paginated tag list with category info and live usage count.
 
-        Pass limit=None to return all tags without pagination.
+        Pass limit=None to return all tags without pagination. Sorting by
+        usage requires counting every tag, so the aggregate over item_tags
+        is computed once for the whole statement (~54ms at 100k items).
         """
         conditions = []
         params = []
@@ -163,12 +167,16 @@ class TagsRepository(Repository):
             params.extend([limit, offset])
 
         sql = f"""
-            SELECT t.id, t.name, t.category_id, t.usage_count, t.description, t.created_at,
-                   c.name as category_name, c.color as category_color
+            SELECT t.id, t.name, t.category_id, t.description, t.created_at,
+                   c.name as category_name, c.color as category_color,
+                   COALESCE(a.cnt, 0) AS usage_count
             FROM tags t
             LEFT JOIN tag_categories c ON t.category_id = c.id
+            LEFT JOIN (
+                SELECT tag_id, COUNT(*) AS cnt FROM item_tags GROUP BY tag_id
+            ) a ON a.tag_id = t.id
             {where}
-            ORDER BY t.usage_count DESC, t.name
+            ORDER BY usage_count DESC, t.name
             {pagination}
         """
         cursor = self._execute(sql, tuple(params))
@@ -231,17 +239,6 @@ class TagsRepository(Repository):
         in the database with zero usage count.
         """
         self._replace_tag_on_items(tag_id, target_tag_id)
-
-        # Old tag should end up with zero usage after the move.
-        self._execute(
-            """
-            UPDATE tags SET usage_count = (
-                SELECT COUNT(DISTINCT item_id) FROM item_tags WHERE tag_id = ?
-            ) WHERE id = ?
-            """,
-            (tag_id, tag_id),
-        )
-
         self._commit()
         return True
 
@@ -279,16 +276,6 @@ class TagsRepository(Repository):
         # Delete remaining old associations (items that had both tags)
         self._execute("DELETE FROM item_tags WHERE tag_id = ?", (tag_id,))
 
-        # Recalculate target tag usage count
-        self._execute(
-            """
-            UPDATE tags SET usage_count = (
-                SELECT COUNT(DISTINCT item_id) FROM item_tags WHERE tag_id = ?
-            ) WHERE id = ?
-            """,
-            (target_tag_id, target_tag_id),
-        )
-
     def create(self, name: str, category_id: int, description: str = '') -> int:
         """Create a new flat tag.
 
@@ -301,8 +288,8 @@ class TagsRepository(Repository):
             New tag ID
         """
         cursor = self._execute("""
-            INSERT INTO tags (name, category_id, usage_count, description)
-            VALUES (?, ?, 0, ?)
+            INSERT INTO tags (name, category_id, description)
+            VALUES (?, ?, ?)
         """, (name, category_id, description))
         self._commit()
         return cursor.lastrowid
@@ -312,17 +299,17 @@ class TagsRepository(Repository):
     # ========================================================================
 
     def search(self, query: str, limit: int = 10) -> List[Dict]:
-        """Search tags by name.
+        """Search tags by name, fetching a candidate pool for ranking.
 
-        Results are ordered by relevance:
-        1. Exact name match
-        2. Name starts with query
-        3. Other contains matches
-        Within each group tags are sorted alphabetically by name.
+        Relevance groups (exact match, prefix, contains) are ordered in SQL
+        within each group alphabetically; TagService.search_tags re-orders
+        the pool by live usage count and slices to the requested limit, so
+        the SQL LIMIT is a candidate cap (500) rather than the final size.
+        Rows carry a live usage_count (see count_usage).
         """
         cursor = self._execute("""
-            SELECT t.id, t.name, t.category_id, t.usage_count, t.description, t.created_at,
-                   c.name as category_name, c.color as category_color, t.usage_count as count
+            SELECT t.id, t.name, t.category_id, t.description, t.created_at,
+                   c.name as category_name, c.color as category_color
             FROM tags t
             LEFT JOIN tag_categories c ON t.category_id = c.id
             WHERE t.name LIKE ?
@@ -332,24 +319,57 @@ class TagsRepository(Repository):
                     WHEN t.name LIKE ? THEN 1
                     ELSE 2
                 END,
-                t.usage_count DESC,
                 t.name
-            LIMIT ?
-        """, (f"%{query}%", query, f"{query}%", limit))
-        return [dict(row) for row in cursor.fetchall()]
+            LIMIT 500
+        """, (f"%{query}%", query, f"{query}%",))
+        return self._attach_usage_counts([dict(row) for row in cursor.fetchall()])
+
+    def count_usage(self, tag_ids: List[int]) -> Dict[int, int]:
+        """Live per-tag usage counts.
+
+        COUNT(*) is exact — item_tags has UNIQUE(item_id, tag_id) — and the
+        query is an index-only scan over idx_item_tags_tag (benchmarked:
+        ~54ms for the whole table at 100k items; proportionally less for a
+        handful of tags).
+        """
+        if not tag_ids:
+            return {}
+        ids = list(dict.fromkeys(tag_ids))
+        counts: Dict[int, int] = {}
+        # Chunked to stay under SQLITE_MAX_VARIABLE_NUMBER on any build.
+        for start in range(0, len(ids), 900):
+            chunk = ids[start:start + 900]
+            placeholders = ','.join('?' * len(chunk))
+            cursor = self._execute(
+                f"SELECT tag_id, COUNT(*) AS cnt FROM item_tags "
+                f"WHERE tag_id IN ({placeholders}) GROUP BY tag_id",
+                chunk,
+            )
+            for row in cursor.fetchall():
+                counts[row["tag_id"]] = row["cnt"]
+        return counts
+
+    def _attach_usage_counts(self, rows: List[Dict]) -> List[Dict]:
+        """Stamp live usage counts onto tag rows (replaces tags.usage_count)."""
+        counts = self.count_usage([row["id"] for row in rows])
+        for row in rows:
+            row["usage_count"] = counts.get(row["id"], 0)
+        return rows
 
     def get_usage_counts_in_folder(self, tag_ids: List[int], folder_id: str) -> Dict[int, int]:
         """Live per-tag usage counts scoped to one folder.
 
         Mirrors the scoping of search_items_by_tags (media items in the exact
         folder, note covers excluded), so suggestion counts match what a tag
-        search in that folder actually returns.
+        search in that folder actually returns. COUNT(*) is exact: the join
+        on items is 1:1 via primary key and item_tags has
+        UNIQUE(item_id, tag_id).
         """
         if not tag_ids:
             return {}
         placeholders = ','.join('?' * len(tag_ids))
         cursor = self._execute(f"""
-            SELECT it.tag_id, COUNT(DISTINCT it.item_id) AS count
+            SELECT it.tag_id, COUNT(*) AS count
             FROM item_tags it
             JOIN items i ON i.id = it.item_id
             WHERE it.tag_id IN ({placeholders})
@@ -369,7 +389,7 @@ class TagsRepository(Repository):
     def get_item_tags_explicit(self, item_id: str) -> List[Dict]:
         """Get only explicit (user-added) tags for an item."""
         cursor = self._execute("""
-            SELECT t.id, t.name, t.category_id, t.usage_count, t.description, t.created_at,
+            SELECT t.id, t.name, t.category_id, t.description, t.created_at,
                    c.name as category_name, c.color as category_color, c.sort_order as category_order
             FROM item_tags it
             JOIN tags t ON it.tag_id = t.id
@@ -377,12 +397,12 @@ class TagsRepository(Repository):
             WHERE it.item_id = ? AND it.is_explicit = 1
             ORDER BY c.sort_order, t.name
         """, (item_id,))
-        return [dict(row) for row in cursor.fetchall()]
+        return self._attach_usage_counts([dict(row) for row in cursor.fetchall()])
 
     def get_item_tags_implied(self, item_id: str) -> List[Dict]:
         """Get only implied (auto-resolved) tags for an item."""
         cursor = self._execute("""
-            SELECT t.id, t.name, t.category_id, t.usage_count, t.description, t.created_at,
+            SELECT t.id, t.name, t.category_id, t.description, t.created_at,
                    c.name as category_name, c.color as category_color, c.sort_order as category_order
             FROM item_tags it
             JOIN tags t ON it.tag_id = t.id
@@ -390,12 +410,12 @@ class TagsRepository(Repository):
             WHERE it.item_id = ? AND it.is_explicit = 0
             ORDER BY c.sort_order, t.name
         """, (item_id,))
-        return [dict(row) for row in cursor.fetchall()]
+        return self._attach_usage_counts([dict(row) for row in cursor.fetchall()])
 
     def get_item_tags_all(self, item_id: str) -> List[Dict]:
         """Get all tags for item (explicit + implied) with flag."""
         cursor = self._execute("""
-            SELECT t.id, t.name, t.category_id, t.usage_count, t.description, t.created_at,
+            SELECT t.id, t.name, t.category_id, t.description, t.created_at,
                    c.name as category_name, c.color as category_color, it.is_explicit, c.sort_order as category_order
             FROM item_tags it
             JOIN tags t ON it.tag_id = t.id
@@ -403,23 +423,11 @@ class TagsRepository(Repository):
             WHERE it.item_id = ?
             ORDER BY c.sort_order, it.is_explicit DESC, t.name
         """, (item_id,))
-        return [dict(row) for row in cursor.fetchall()]
+        return self._attach_usage_counts([dict(row) for row in cursor.fetchall()])
 
     def set_item_tags(self, item_id: str, explicit_tag_ids: List[int],
                       implied_tag_ids: List[int]) -> None:
-        """Replace all tags for item with explicit + implied sets.
-
-        Also updates usage_count incrementally.
-        """
-        # Get current tags to compute delta for usage_count
-        current = self._execute(
-            "SELECT tag_id FROM item_tags WHERE item_id = ?", (item_id,)
-        ).fetchall()
-        current_ids = {row["tag_id"] for row in current}
-        new_ids = set(explicit_tag_ids) | set(implied_tag_ids)
-        removed = current_ids - new_ids
-        added = new_ids - current_ids
-
+        """Replace all tags for item with explicit + implied sets."""
         # Delete existing
         self._execute("DELETE FROM item_tags WHERE item_id = ?", (item_id,))
 
@@ -434,16 +442,6 @@ class TagsRepository(Repository):
             self._execute(
                 "INSERT OR IGNORE INTO item_tags (item_id, tag_id, is_explicit) VALUES (?, ?, 0)",
                 (item_id, tid)
-            )
-
-        # Update usage counts
-        for tid in removed:
-            self._execute(
-                "UPDATE tags SET usage_count = MAX(0, usage_count - 1) WHERE id = ?", (tid,)
-            )
-        for tid in added:
-            self._execute(
-                "UPDATE tags SET usage_count = usage_count + 1 WHERE id = ?", (tid,)
             )
 
         self._commit()
@@ -462,7 +460,7 @@ class TagsRepository(Repository):
 
         placeholders = ','.join('?' * len(item_ids))
         cursor = self._execute(f"""
-            SELECT t.id, t.name, t.category_id, t.usage_count, t.description, t.created_at,
+            SELECT t.id, t.name, t.category_id, t.description, t.created_at,
                    c.name as category_name, c.color as category_color, c.sort_order as category_order,
                    COUNT(DISTINCT it.item_id) as coverage
             FROM tags t
@@ -472,7 +470,7 @@ class TagsRepository(Repository):
             GROUP BY t.id
             ORDER BY c.sort_order, t.name
         """, tuple(item_ids))
-        return [dict(row) for row in cursor.fetchall()]
+        return self._attach_usage_counts([dict(row) for row in cursor.fetchall()])
 
     # ========================================================================
     # Sanitize helpers

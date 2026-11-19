@@ -23,6 +23,7 @@ from app.application.services.ai_tools import (
 from app.application.services.tag_service import TagService
 from app.config import TAG_DESCRIPTION_MAX_CHARS
 from app.infrastructure.repositories import (
+    FolderRepository,
     ItemRepository,
     TagCooccurrenceRepository,
     TagFeedbackRepository,
@@ -52,17 +53,29 @@ def categories(db_connection) -> None:
 
 
 @pytest.fixture(scope="function")
-def tag_ids(db_connection, categories) -> dict:
-    """red_fox / dragon / canine with one implication: red_fox -> canine."""
+def tag_ids(db_connection, categories, test_user) -> dict:
+    """red_fox / dragon / canine with one implication: red_fox -> canine.
+
+    dragon carries 7 real usages (live counts replaced the materialized
+    tags.usage_count, so the 7 must come from actual item_tags rows)."""
     repo = TagsRepository(db_connection)
     ids = {
         "red_fox": repo.create("red_fox", 1, "a fox with red fur"),
         "dragon": repo.create("dragon", 2),
         "canine": repo.create("canine", 1),
     }
-    db_connection.execute(
-        "UPDATE tags SET usage_count = 7 WHERE name = 'dragon'"
-    )
+    folder = FolderRepository(db_connection).create("Tags", test_user["id"])
+    for i in range(7):
+        item_id = ItemRepository(db_connection).create(
+            item_type="media",
+            folder_id=folder,
+            user_id=test_user["id"],
+            title=f"dragon_{i}.jpg",
+        )
+        db_connection.execute(
+            "INSERT INTO item_tags (item_id, tag_id, is_explicit) VALUES (?, ?, 1)",
+            (item_id, ids["dragon"]),
+        )
     db_connection.commit()
     TagImplicationRepository(db_connection).create(
         ids["red_fox"], ids["canine"]
