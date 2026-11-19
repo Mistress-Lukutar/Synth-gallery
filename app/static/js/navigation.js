@@ -284,6 +284,7 @@
                     <div class="gallery-item album-item" data-album-id="${album.id}" data-item-type="album"
                          ${coverId ? `data-cover-photo-id="${coverId}"` : ''}
                          ${dimsAttr}
+                         data-item-count="${album.item_count || 0}"
                          data-uploaded-at="${uploadedAt}"
                          data-taken-at="${takenAt}">
                         <div class="gallery-link" onclick="handleAlbumClick('${album.id}')" ${aspectStyle}>

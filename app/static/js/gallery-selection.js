@@ -5,13 +5,46 @@
 
 (function() {
     let gallery = null;
-    
+
     // Selection state
     const selectedPhotos = new Set();
     const selectedAlbums = new Set();
 
     window.selectedPhotos = selectedPhotos;
     window.selectedAlbums = selectedAlbums;
+
+    // --- Pure helper (exported for unit tests) ---
+
+    // Weight of one selected album: albums count as the number of items
+    // they contain, not as a single unit. In search results the album
+    // effectively holds only the matching items (data-matching-items),
+    // same subset bulk-tags operates on; otherwise the card's item count.
+    function albumSelectionWeight(matchingItems, itemCount) {
+        if (typeof matchingItems === 'string' && matchingItems.trim() !== '') {
+            const ids = matchingItems.split(',').filter(Boolean);
+            if (ids.length > 0) return ids.length;
+        }
+        const parsed = parseInt(itemCount, 10);
+        return Number.isFinite(parsed) && parsed >= 0 ? parsed : 1;
+    }
+
+    // DOM-backed weight lookup for one selected album.
+    function getAlbumWeight(albumId) {
+        const el = document.querySelector(`.gallery-item[data-album-id="${albumId}"]`);
+        if (!el) return 1;
+        return albumSelectionWeight(el.dataset.matchingItems, el.dataset.itemCount);
+    }
+
+    // Total selection size: photos count as 1, albums as their item count.
+    function getSelectionTotal() {
+        let total = selectedPhotos.size;
+        for (const albumId of selectedAlbums) {
+            total += getAlbumWeight(albumId);
+        }
+        return total;
+    }
+
+    window.getSelectionTotal = getSelectionTotal;
 
     function init() {
         gallery = document.getElementById('gallery');
@@ -219,9 +252,11 @@
         const deleteBtn = document.getElementById('delete-selected-btn');
         if (deleteBtn) {
             deleteBtn.addEventListener('click', async () => {
-                const total = selectedPhotos.size + selectedAlbums.size;
-                if (total === 0) return;
-                
+                if (selectedPhotos.size === 0 && selectedAlbums.size === 0) return;
+
+                // Deleting an album removes all items inside it, so the
+                // confirm shows the same weighted total as the counter.
+                const total = getSelectionTotal();
                 if (!confirm(`Delete ${total} items?`)) return;
 
                 try {
@@ -271,7 +306,11 @@
         const selectionMenu = document.getElementById('selection-menu');
         const selectionCount = document.getElementById('selection-count');
         const gallery = document.getElementById('gallery');
-        const total = selectedPhotos.size + selectedAlbums.size;
+        // Anything selected keeps selection mode on (an empty album selected
+        // still counts), while the displayed number weights albums by their
+        // item count.
+        const hasSelection = selectedPhotos.size + selectedAlbums.size > 0;
+        const total = getSelectionTotal();
 
         document.querySelectorAll('.gallery-item').forEach(item => {
             const photoId = item.dataset.itemId;
@@ -282,16 +321,16 @@
 
         if (selectionCount) selectionCount.textContent = total;
         if (selectionMenu) {
-            selectionMenu.classList.toggle('hidden', total === 0);
+            selectionMenu.classList.toggle('hidden', !hasSelection);
         }
 
         // Toggle selection-active class on gallery for indicator visibility
         if (gallery) {
-            gallery.classList.toggle('selection-active', total > 0);
+            gallery.classList.toggle('selection-active', hasSelection);
         }
 
         // Clear selection state when nothing is selected (exit selection mode)
-        if (total === 0) {
+        if (!hasSelection) {
             selectedPhotos.clear();
             selectedAlbums.clear();
             document.querySelectorAll('.gallery-item.selected').forEach(item => {
@@ -461,5 +500,10 @@
     document.addEventListener('DOMContentLoaded', () => {
         init();
     });
+
+    // CommonJS export for Jest unit tests (no-op in the browser).
+    if (typeof module !== 'undefined' && module.exports) {
+        module.exports = { albumSelectionWeight };
+    }
 
 })();
