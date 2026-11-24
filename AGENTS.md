@@ -134,6 +134,7 @@ Synth-Gallery/
 │   │       ├── ai-chat.js            # AI chat panel (SSE streaming, tool cards, agent picker)
 │   │       ├── settings-ai-agents.js # AI agent CRUD (settings tab)
 │   │       ├── settings-ai.js        # AI provider settings tab logic
+│   │       ├── md-render.js          # Shared Markdown renderer (window.SynthMD): marked + DOMPurify + KaTeX ($$, \[..\], \(..\), $..$); math is pre-extracted into placeholders so marked never mangles formulas; consumers: gallery-notes, ai-chat, tags-page, gallery-tags (Jest-tested)
 │   │       ├── tag-links.js          # [[tag]] wiki-link helpers for tag descriptions (Jest-tested)
 │   │       └── gallery-*.js          # Gallery features
 │   └── templates/                # Jinja2 templates

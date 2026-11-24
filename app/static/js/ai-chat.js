@@ -669,16 +669,10 @@
     }
 
     function renderMarkdownHtml(text) {
-        if (typeof window !== 'undefined' && typeof window.marked !== 'undefined' && window.marked.parse) {
-            try {
-                var html = window.marked.parse(normalizeMarkdownLists(text));
-                if (window.DOMPurify) {
-                    html = window.DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
-                }
-                return html;
-            } catch (e) {
-                // fall through to plain text
-            }
+        if (window.SynthMD) {
+            return window.SynthMD.renderMarkdown(text, {
+                fallbackText: function (t) { return '<pre class="ai-chat-plain">' + esc(t) + '</pre>'; }
+            });
         }
         return '<pre class="ai-chat-plain">' + esc(text) + '</pre>';
     }
@@ -1447,6 +1441,9 @@
             if (msgSigs[i] !== sig) {
                 msgEls[i].className = messageClassName(msgs[i]);
                 msgEls[i].innerHTML = messageInnerHtml(msgs[i], i);
+                if (msgs[i].role === 'assistant' && window.SynthMD) {
+                    window.SynthMD.enhanceMarkdown(msgEls[i], { hljs: false, math: true, copyButtons: false });
+                }
                 msgSigs[i] = sig;
             }
         }

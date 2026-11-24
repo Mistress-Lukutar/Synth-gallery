@@ -111,49 +111,6 @@
     // Markdown rendering
     // ========================================================================
 
-    function renderMarkdownHtml(text) {
-        let html;
-        try {
-            html = window.marked.parse(normalizeMarkdownLists(text));
-        } catch (e) {
-            console.warn('[notes] marked failed, falling back to escaped text:', e);
-            return `<p>${escapeHtml(text)}</p>`;
-        }
-        if (window.DOMPurify) {
-            html = window.DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
-        }
-        return html;
-    }
-
-    function enhanceMarkdown(container) {
-        // Syntax highlighting for fenced code blocks
-        if (window.hljs) {
-            container.querySelectorAll('pre code').forEach((codeEl) => {
-                try {
-                    window.hljs.highlightElement(codeEl);
-                } catch (e) {
-                    // Unknown language in this highlight.js build - keep plain.
-                }
-            });
-        }
-
-        // KaTeX math (vendored on the gallery page but usually unused)
-        if (window.renderMathInElement) {
-            try {
-                window.renderMathInElement(container, {
-                    delimiters: [
-                        { left: '$$', right: '$$', display: true },
-                        { left: '$', right: '$', display: false },
-                    ],
-                    throwOnError: false,
-                });
-            } catch (e) {
-                // Math rendering is best-effort only.
-            }
-        }
-
-        addCopyButtons(container);
-    }
 
     // Heading anchors: marked does not emit ids (headerIds removed in v5+),
     // so assign GFM-style slugs after rendering (post-DOMPurify DOM pass).
@@ -262,30 +219,6 @@
         }
     }
 
-    // Copy buttons on code blocks (same pattern as the details panel).
-    function addCopyButtons(container) {
-        container.querySelectorAll('pre code').forEach((codeBlock) => {
-            const pre = codeBlock.parentElement;
-            if (pre.querySelector('.code-copy-btn')) return;
-
-            const btn = document.createElement('button');
-            btn.className = 'code-copy-btn';
-            btn.title = 'Copy code';
-            btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
-            btn.addEventListener('click', async () => {
-                const code = codeBlock.innerText;
-                const ok = window.copyToClipboard
-                    ? await window.copyToClipboard(code)
-                    : await navigator.clipboard?.writeText(code);
-                btn.classList.toggle('copied', !!ok);
-                setTimeout(() => btn.classList.remove('copied'), 1500);
-            });
-
-            pre.style.position = 'relative';
-            pre.appendChild(btn);
-        });
-    }
-
     // ========================================================================
     // Reader
     // ========================================================================
@@ -377,8 +310,8 @@
                 // markdown-preview reuses the details-panel typography;
                 // note-markdown-wrap overrides the panel chrome for reading.
                 content.classList.add('markdown-preview', 'note-markdown-wrap');
-                content.innerHTML = renderMarkdownHtml(currentText);
-                enhanceMarkdown(content);
+                content.innerHTML = window.SynthMD ? window.SynthMD.renderMarkdown(currentText) : '<p>' + escapeHtml(currentText) + '</p>';
+                if (window.SynthMD) window.SynthMD.enhanceMarkdown(content, { hljs: true, math: true, copyButtons: true });
                 assignHeadingIds(content);
                 prepareNoteLinks(content);
                 maybeScrollToFragment();
