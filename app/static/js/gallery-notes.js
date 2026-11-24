@@ -395,6 +395,13 @@
                                 : html
                         ),
                     },
+                    previewRender: (plainText) => {
+                        const html = window.SynthMD
+                            ? window.SynthMD.renderMarkdown(plainText)
+                            : '<p>' + escapeHtml(plainText) + '</p>';
+                        const safe = window.DOMPurify ? window.DOMPurify.sanitize(html) : html;
+                        return '<div class="markdown-preview">' + safe + '</div>';
+                    },
                     initialValue: currentText,
                 });
                 easyMde.codemirror.on('change', () => { editorDirty = true; });

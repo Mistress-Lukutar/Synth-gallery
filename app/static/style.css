@@ -637,23 +637,28 @@ main {
     line-height: 1.7;
 }
 
-.note-reader-content.markdown-preview pre {
+.note-reader-content.markdown-preview pre,
+.note-editor .editor-preview pre {
     background: rgba(0, 0, 0, 0.35);
     border: 1px solid var(--border);
 }
 
-.note-reader-content.markdown-preview table {
+.note-reader-content.markdown-preview table,
+.note-editor .editor-preview table {
     border-collapse: collapse;
     margin-bottom: 0.75em;
 }
 
 .note-reader-content.markdown-preview th,
-.note-reader-content.markdown-preview td {
+.note-reader-content.markdown-preview td,
+.note-editor .editor-preview th,
+.note-editor .editor-preview td {
     border: 1px solid var(--border);
     padding: 6px 12px;
 }
 
-.note-reader-content.markdown-preview img {
+.note-reader-content.markdown-preview img,
+.note-editor .editor-preview img {
     max-width: 100%;
     border-radius: 6px;
 }
@@ -662,7 +667,9 @@ main {
 .note-editor {
     display: flex;
     flex-direction: column;
-    min-height: 100%;
+    /* Fill the reader body exactly: only the CodeMirror content scrolls,
+       the header and toolbar stay put. */
+    height: 100%;
 }
 
 .note-editor-header {
@@ -674,6 +681,7 @@ main {
     margin-bottom: 16px;
     border-bottom: 1px solid var(--border);
     flex-wrap: wrap;
+    flex-shrink: 0;
 }
 
 .note-editor-hint {
@@ -690,37 +698,35 @@ main {
     flex: 1;
     display: flex;
     flex-direction: column;
+    min-height: 0;
 }
 
 .note-editor .EasyMDEContainer {
     width: 100%;
-}
-
-.note-editor .CodeMirror {
-    min-height: 300px;
-    height: auto;
-    font-size: 0.95rem;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
 }
 
 .note-code-editor {
     width: 100%;
     flex: 1;
-    min-height: 320px;
-    padding: 16px;
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border);
-    border-radius: 8px;
+    min-height: 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: 0;
     color: var(--text);
-    font-family: 'Consolas', 'Monaco', monospace;
-    font-size: 0.875rem;
-    line-height: 1.6;
+    font-family: inherit;
+    font-size: 1rem;
+    line-height: 1.7;
     tab-size: 4;
     resize: none;
 }
 
 .note-code-editor:focus {
     outline: none;
-    border-color: var(--accent);
 }
 
 /* Note cover picker */
@@ -5559,6 +5565,72 @@ main {
     color: var(--text-muted, #808080);
     font-size: 12px;
     padding: 4px 12px;
+}
+
+/* Note reader editor overrides - placed after the shared EasyMDE rules to win the cascade.
+   Selectors carry the .EasyMDEContainer ancestor so they also beat the vendor
+   easymde.min.css rules of equal specificity loaded after this stylesheet. */
+.note-editor .editor-toolbar {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0 0 8px;
+    flex-shrink: 0;
+}
+
+/* Fullscreen toolbar gets a fixed vendor style with a white background */
+.note-editor .editor-toolbar.fullscreen {
+    background: var(--bg-secondary);
+    color: var(--text);
+}
+
+/* Match the reading view: content sits directly on the reader card
+   (transparent, no chrome) and the editor fills the reader body height,
+   scrolling internally instead of auto-expanding. */
+.note-editor .EasyMDEContainer .CodeMirror {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 1rem;
+    line-height: 1.7;
+}
+
+.note-editor .EasyMDEContainer .CodeMirror-scroll {
+    min-height: 0;
+    max-height: none;
+}
+
+/* EasyMDE fullscreen and preview panes keep the reader palette */
+.note-editor .EasyMDEContainer .CodeMirror-fullscreen {
+    background: var(--bg-secondary);
+    color: var(--text);
+}
+
+.note-editor .editor-preview,
+.note-editor .editor-preview-side {
+    background: var(--bg-secondary);
+    border: none;
+    color: var(--text);
+    padding: 0;
+}
+
+/* previewRender wraps rendered HTML in .markdown-preview; strip the
+   panel chrome so the preview reads like the reader view */
+.note-editor .editor-preview .markdown-preview {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    min-height: 0;
+    color: var(--text);
+    font-size: 1rem;
+    line-height: 1.7;
 }
 
 /* Preview mode */
