@@ -182,7 +182,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="lightbox.detailsOpen && item" id="item-details-panel" class="item-details-panel">
+  <!-- Always mounted inside the lightbox; the legacy `.open` class slides it
+       in from the right (right: -420px -> 0), so v-if alone never revealed it. -->
+  <div
+    v-if="item"
+    id="item-details-panel"
+    class="item-details-panel"
+    :class="{ open: lightbox.detailsOpen }"
+  >
     <div class="item-details-header">
       <h3>Details</h3>
       <button
