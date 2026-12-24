@@ -109,6 +109,18 @@ function onPointerUp(): void {
   dragState = null
 }
 
+const copied = ref(false)
+let copiedTimer: ReturnType<typeof setTimeout> | undefined
+
+function markCopied(): void {
+  // Legacy feedback: green highlight for 1.5s (.lightbox-bottom-btn.copied).
+  copied.value = true
+  clearTimeout(copiedTimer)
+  copiedTimer = setTimeout(() => {
+    copied.value = false
+  }, 1500)
+}
+
 async function copyLink(): Promise<void> {
   const card = lightbox.current
   if (!card) return
@@ -119,8 +131,11 @@ async function copyLink(): Promise<void> {
   const url = `${location.origin}${base}?${params.toString()}`
   try {
     await navigator.clipboard.writeText(url)
+    markCopied()
   } catch {
-    // Clipboard denied (insecure context) — ignore, same as legacy fallback.
+    // Clipboard denied (insecure context) — legacy manual fallback.
+    window.prompt('Copy this link manually:', url)
+    markCopied()
   }
 }
 
@@ -150,7 +165,8 @@ const mediaStyle = () => ({
       <button
         v-if="item"
         class="lightbox-bottom-btn"
-        title="Copy link"
+        :class="{ copied }"
+        :title="copied ? 'Copied!' : 'Copy link'"
         type="button"
         @click="copyLink"
       >
@@ -260,7 +276,13 @@ const mediaStyle = () => ({
           @changed="emit('note-changed')"
         />
 
-        <div v-else-if="item" class="lightbox-media" id="lightbox-media" :style="mediaStyle()">
+        <div
+          v-else-if="item"
+          class="lightbox-media"
+          id="lightbox-media"
+          :class="{ zoomed: lightbox.zoom.scale > 1 }"
+          :style="mediaStyle()"
+        >
           <video
             v-if="item.media_type === 'video'"
             :src="mediaUrl(item.id)"
@@ -272,8 +294,20 @@ const mediaStyle = () => ({
             <p>This video format cannot be played in the browser.</p>
             <a :href="mediaUrl(item.id)" download>Download</a>
           </div>
+          <!-- JXL originals: <picture> so capable browsers get JXL and the
+               rest the server-rendered JPEG (legacy renderLightboxImage). -->
+          <picture v-else-if="item.content_type === 'image/jxl'">
+            <source :srcset="mediaUrl(item.id)" type="image/jxl" />
+            <img
+              class="lightbox-image"
+              :src="mediaUrl(item.id, true)"
+              :alt="item.title ?? item.original_name ?? ''"
+              @error="onImageError"
+            />
+          </picture>
           <img
             v-else
+            class="lightbox-image"
             :src="mediaUrl(item.id, imgFallbackTried)"
             :alt="item.title ?? item.original_name ?? ''"
             @error="onImageError"
