@@ -191,13 +191,16 @@ lightbox media view (4a), item details panel + tag editing (4b),
 upload + download modals (5, partial: no JXL sliders, no cancel-cleanup),
 albums + notes (6: album lightbox view with bars/editor/cover/add-photos,
 create-album modal; note reader with markdown/KaTeX/hljs, EasyMDE editor,
-cover picker; SynthMD ported to `lib/markdown.ts` + vitest).
+cover picker; SynthMD ported to `lib/markdown.ts` + vitest),
+tags view (7: category list + search + load-more, detail panel with
+markdown description/EasyMDE/wiki-links/implications/related, admin modals
+for categories/new-tag/remap, toast stack ported to ui store + ToastStack).
 Regression checklist for manual testing: `.agents/regression-checklist.md`.
 Live-verified in a browser against a temp instance (login, folder tree,
 grid, search, selection, lightbox zoom/nav, details edit/save, tag add,
 album open/nav/editor/cover/add, note render/edit/save/cover).
 
-Next: stage 7 (tags view), 8 (settings + admin), 9 (AI chat),
+Next: stage 8 (settings + admin), 9 (AI chat),
 10 (FastAPI serves the built SPA, legacy purge, Alembic squash, AGENTS.md).
 Dev loop: `uvicorn app.main:app --port 8008` + `cd web && npm run dev`
 (proxy target overridable via `SYNTH_API_TARGET`). Note: folder/album/item

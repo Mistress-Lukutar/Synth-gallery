@@ -19,6 +19,7 @@ import FolderHeader from '../components/gallery/FolderHeader.vue'
 import Lightbox from '../components/gallery/Lightbox.vue'
 import MasonryGrid from '../components/gallery/MasonryGrid.vue'
 import UploadModal from '../components/gallery/UploadModal.vue'
+import TagsView from '../components/tags/TagsView.vue'
 import AppSidebar from '../components/layout/AppSidebar.vue'
 import { useFoldersStore } from '../stores/folders'
 import { useGalleryStore } from '../stores/gallery'
@@ -297,7 +298,7 @@ async function deleteSelected(): Promise<void> {
           @clear-suggestions="suggestions = []"
         />
 
-        <div v-if="tagsViewRequested" class="view-stub">Tags view — stage 7</div>
+        <TagsView v-if="tagsViewRequested" />
 
         <template v-else>
           <div v-if="subfolders.length" class="subfolders-section">
@@ -366,10 +367,3 @@ async function deleteSelected(): Promise<void> {
     @saved="refreshFolder"
   />
 </template>
-
-<style scoped>
-.view-stub {
-  padding: 2rem;
-  color: var(--text-secondary);
-}
-</style>

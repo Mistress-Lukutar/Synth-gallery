@@ -1,13 +1,22 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
+export interface ToastItem {
+  id: number
+  message: string
+  isError: boolean
+}
+
+let nextToastId = 1
+
 /**
- * Cross-view UI state: mobile sidebar, AI chat panel (stage 9), toast queue
- * (later stage). Replaces the legacy body-class + overlay juggling.
+ * Cross-view UI state: mobile sidebar, AI chat panel (stage 9) and the toast
+ * queue (port of toast.js: top-right, auto-dismiss after 5s).
  */
 export const useUiStore = defineStore('ui', () => {
   const sidebarOpen = ref(false)
   const aiPanelOpen = ref(false)
+  const toasts = ref<ToastItem[]>([])
 
   function openSidebar(): void {
     sidebarOpen.value = true
@@ -25,5 +34,25 @@ export const useUiStore = defineStore('ui', () => {
     aiPanelOpen.value = !aiPanelOpen.value
   }
 
-  return { sidebarOpen, aiPanelOpen, openSidebar, closeSidebar, toggleSidebar, toggleAiPanel }
+  function showToast(message: string, isError = false): void {
+    const id = nextToastId++
+    toasts.value.push({ id, message, isError })
+    setTimeout(() => dismissToast(id), 5000)
+  }
+
+  function dismissToast(id: number): void {
+    toasts.value = toasts.value.filter((t) => t.id !== id)
+  }
+
+  return {
+    sidebarOpen,
+    aiPanelOpen,
+    toasts,
+    openSidebar,
+    closeSidebar,
+    toggleSidebar,
+    toggleAiPanel,
+    showToast,
+    dismissToast,
+  }
 })

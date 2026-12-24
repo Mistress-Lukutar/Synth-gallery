@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToastStack from './components/common/ToastStack.vue'
 import { useAuthStore } from './stores/auth'
 
 // The session restore is driven by the router guard; `restoring` holds the
@@ -11,6 +12,7 @@ const auth = useAuthStore()
     <span class="app-splash-spinner"></span>
   </div>
   <router-view v-else />
+  <ToastStack />
 </template>
 
 <style scoped>
