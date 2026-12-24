@@ -4,19 +4,21 @@
  * photo grid with click-to-set-cover, drag-to-reorder, remove buttons and
  * the add-photos entry point. Rendered inside the lightbox.
  */
-import { ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { apiUrl } from '../../api/client'
 import {
+  deleteAlbum,
   getAlbum,
   removeAlbumItems,
   reorderAlbumItems,
   setAlbumCover,
   type AlbumDetail,
 } from '../../api/endpoints/albums'
+import { register, unregister } from '../../lib/backStack'
 import AddPhotosModal from './AddPhotosModal.vue'
 
 const props = defineProps<{ albumId: string; folderId: string | null }>()
-const emit = defineEmits<{ close: []; changed: [] }>()
+const emit = defineEmits<{ close: []; changed: []; deleted: [] }>()
 
 const album = ref<AlbumDetail | null>(null)
 const items = ref<AlbumDetail['items']>([])
@@ -110,6 +112,25 @@ function onAdded(): void {
   emit('changed')
 }
 
+async function onDeleteAlbum(): Promise<void> {
+  if (!album.value) return
+  const name = album.value.name || 'this album'
+  if (!window.confirm(`Delete album "${name}"? The photos stay in the folder.`)) return
+  try {
+    await deleteAlbum(album.value.id)
+  } catch (e) {
+    window.alert(`Failed to delete album: ${e instanceof Error ? e.message : e}`)
+    return
+  }
+  emit('deleted')
+  emit('close')
+}
+
+// The panel is conditionally rendered inside the lightbox — its lifetime is
+// the mount, so register/unregister here (legacy BackButtonManager parity).
+onMounted(() => register('album-editor', () => emit('close')))
+onBeforeUnmount(() => unregister('album-editor'))
+
 function thumbUrl(id: string): string {
   return apiUrl(`/files/${id}/thumbnail`)
 }
@@ -158,6 +179,7 @@ function thumbUrl(id: string): string {
       </div>
     </div>
     <div class="album-editor-footer">
+      <button class="btn btn-danger" type="button" @click="onDeleteAlbum">Delete Album</button>
       <button class="btn btn-secondary" type="button" @click="emit('close')">Close</button>
     </div>
 

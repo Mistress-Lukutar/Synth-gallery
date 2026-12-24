@@ -360,6 +360,7 @@ async function deleteSelected(): Promise<void> {
     :folder-id="gallery.folderId"
     @open-details="lightbox.detailsOpen = true"
     @album-changed="refreshFolder"
+    @album-deleted="refreshFolder"
     @note-changed="refreshFolder"
     @download-item="
       (id) => {
