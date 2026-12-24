@@ -3,7 +3,7 @@
  * Upload modal — Vue port of upload.js: file picker + drag&drop, upload-as-
  * album, folder (webkitdirectory) mode, progress bar and cancel.
  */
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { deleteItem } from '../../api/endpoints/items'
 import { uploadAlbum, uploadBulk, uploadFiles } from '../../api/endpoints/uploads'
 import { useBackStack } from '../../composables/useBackStack'
@@ -57,8 +57,50 @@ function onDrop(event: DragEvent): void {
 }
 
 function removeFile(index: number): void {
-  files.value.splice(index, 1)
+  const [removed] = files.value.splice(index, 1)
+  if (removed) revokePreview(removed)
 }
+
+// --- Selected-file previews (legacy upload-preview thumbnails) ------------
+
+const previewCache = new Map<File, string>()
+
+function previewUrl(file: File): string {
+  let url = previewCache.get(file)
+  if (!url) {
+    url = URL.createObjectURL(file)
+    previewCache.set(file, url)
+  }
+  return url
+}
+
+function revokePreview(file: File): void {
+  const url = previewCache.get(file)
+  if (url) {
+    URL.revokeObjectURL(url)
+    previewCache.delete(file)
+  }
+}
+
+function isTextFile(file: File): boolean {
+  return (
+    file.type.startsWith('text/') ||
+    /\.(txt|md|markdown|json|csv|ya?ml)$/i.test(file.name)
+  )
+}
+
+function isVideoFile(file: File): boolean {
+  return file.type.startsWith('video/')
+}
+
+function extOf(file: File): string {
+  const parts = file.name.split('.')
+  return parts.length > 1 ? parts[parts.length - 1].toLowerCase().slice(0, 8) : 'txt'
+}
+
+onBeforeUnmount(() => {
+  for (const file of files.value) revokePreview(file)
+})
 
 function trackItem(item: { id?: string }): void {
   if (item.id) uploadedIds.value.push(item.id)
@@ -80,9 +122,14 @@ async function cleanupUploads(): Promise<void> {
   }
 }
 
+function clearFiles(): void {
+  for (const file of files.value) revokePreview(file)
+  files.value = []
+}
+
 function resetForm(): void {
   closeRequested = false
-  files.value = []
+  clearFiles()
   folderPaths.value = []
   asAlbum.value = false
   albumName.value = ''
@@ -234,7 +281,7 @@ function onFolderPick(event: Event): void {
       <div v-if="files.length" class="upload-preview">
         <p class="upload-preview-count">
           {{ files.length }} file(s) selected
-          <button type="button" class="btn btn-secondary btn-small" @click="files = []">
+          <button type="button" class="btn btn-secondary btn-small" @click="clearFiles">
             Clear
           </button>
         </p>
@@ -244,6 +291,39 @@ function onFolderPick(event: Event): void {
             <button type="button" @click="removeFile(index)">×</button>
           </li>
         </ul>
+      </div>
+
+      <div v-if="files.length" id="upload-preview-container" class="upload-preview-container">
+        <div id="upload-preview" class="upload-preview">
+          <div
+            v-for="(file, index) in files"
+            :key="`preview-${file.name}-${index}`"
+            class="preview-item"
+          >
+            <img
+              v-if="!isVideoFile(file) && !isTextFile(file)"
+              class="preview-thumb"
+              :src="previewUrl(file)"
+              :title="file.name"
+            />
+            <video
+              v-else-if="isVideoFile(file)"
+              class="preview-thumb"
+              :src="previewUrl(file)"
+              muted
+              preload="metadata"
+            ></video>
+            <div v-else class="preview-thumb note-preview-tile" :title="file.name">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="32" height="32">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="16" y1="13" x2="8" y2="13" />
+                <line x1="16" y1="17" x2="8" y2="17" />
+              </svg>
+              <span class="note-ext">{{ extOf(file) }}</span>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="upload-options">
