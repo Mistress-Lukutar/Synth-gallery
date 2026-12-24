@@ -153,11 +153,12 @@ App.vue
     └── AgentMenu / ModelBadge
 ```
 
-Class names and DOM structure are kept as close to the current CSS as possible;
-`style.css` is split into `styles/tokens.css` + `styles/base.css` (shared:
-buttons, modals, toasts, markdown typography, scrollbars) and component-scoped
-`<style>` blocks. Vendor CSS (EasyMDE, hljs github-dark, KaTeX, Font Awesome)
-becomes npm imports.
+Class names and DOM structure are kept identical to the legacy markup, and the
+legacy `style.css` is carried over verbatim as the global `styles/app.css`
+(sections stay commented; cleanup/scoping can happen incrementally later) —
+this guarantees pixel-identical design without re-splitting 7.5k lines of CSS.
+Component-specific additions live in `<style scoped>` blocks. Vendor CSS
+(EasyMDE, hljs github-dark, KaTeX, Font Awesome) becomes npm imports.
 
 ## 5. Backend changes (minimal, incremental)
 

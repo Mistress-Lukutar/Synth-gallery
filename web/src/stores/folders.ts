@@ -1,0 +1,97 @@
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+import {
+  getCollapsedFolders,
+  listFolders,
+  toggleFolderCollapse,
+} from '../api/endpoints/folders'
+import type { Folder } from '../api/types'
+
+export interface FolderTreeNode extends Folder {
+  children: FolderTreeNode[]
+}
+
+/** Build the sidebar tree from the flat folder list (parent_id links). */
+function buildTree(flat: Folder[]): FolderTreeNode[] {
+  const byId = new Map<number, FolderTreeNode>()
+  for (const folder of flat) byId.set(folder.id, { ...folder, children: [] })
+  const roots: FolderTreeNode[] = []
+  for (const node of byId.values()) {
+    const parent = node.parent_id != null ? byId.get(node.parent_id) : undefined
+    if (parent) parent.children.push(node)
+    else roots.push(node)
+  }
+  const sortByName = (a: FolderTreeNode, b: FolderTreeNode) =>
+    a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+  const sortRec = (nodes: FolderTreeNode[]) => {
+    nodes.sort(sortByName)
+    for (const node of nodes) sortRec(node.children)
+  }
+  sortRec(roots)
+  return roots
+}
+
+/**
+ * Sidebar folder tree state: the tree, collapsed set and the active folder.
+ * Mirrors the legacy sidebar.js (server-side collapse prefs, no local cache).
+ */
+export const useFoldersStore = defineStore('folders', () => {
+  const folders = ref<Folder[]>([])
+  const collapsed = ref<Set<number>>(new Set())
+  const activeFolderId = ref<number | null>(null)
+  const loaded = ref(false)
+
+  const tree = computed<FolderTreeNode[]>(() => buildTree(folders.value))
+
+  async function load(): Promise<void> {
+    const [list, collapsedState] = await Promise.all([listFolders(), getCollapsedFolders()])
+    folders.value = list
+    collapsed.value = new Set(collapsedState.collapsed_folders ?? [])
+    loaded.value = true
+  }
+
+  async function toggleCollapse(folderId: number): Promise<void> {
+    const { collapsed: isCollapsed } = await toggleFolderCollapse(folderId)
+    const next = new Set(collapsed.value)
+    if (isCollapsed) next.add(folderId)
+    else next.delete(folderId)
+    collapsed.value = next
+  }
+
+  function setActive(folderId: number | null): void {
+    activeFolderId.value = folderId
+  }
+
+  function isCollapsed(folderId: number): boolean {
+    return collapsed.value.has(folderId)
+  }
+
+  /**
+   * Legacy share-status classes drive the folder item colors
+   * (folder-tree-utils.js getFolderClass): share_status is
+   * has_editors/has_viewers/private for owned folders, NULL for shared ones.
+   */
+  function folderClass(folder: Folder): string {
+    const permission = folder.permission ?? 'owner'
+    if (permission !== 'owner') {
+      return permission === 'editor' ? 'incoming-editor' : 'incoming-viewer'
+    }
+    const share = folder.share_status
+    if (share === 'has_editors') return 'shared-editors'
+    if (share === 'has_viewers') return 'shared-viewers'
+    return 'private'
+  }
+
+  return {
+    folders,
+    collapsed,
+    activeFolderId,
+    loaded,
+    tree,
+    load,
+    toggleCollapse,
+    setActive,
+    isCollapsed,
+    folderClass,
+  }
+})
