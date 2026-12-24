@@ -16,7 +16,7 @@ export type SortMode = 'taken' | 'uploaded'
  * legacy gallery-selection.js contract).
  */
 export const useGalleryStore = defineStore('gallery', () => {
-  const folderId = ref<number | null>(null)
+  const folderId = ref<string | null>(null)
   const content = ref<FolderContent | null>(null)
   const loading = ref(false)
 
@@ -29,7 +29,7 @@ export const useGalleryStore = defineStore('gallery', () => {
   )
 
   const selectedItems = ref<Set<string>>(new Set())
-  const selectedAlbums = ref<Map<number, number>>(new Map())
+  const selectedAlbums = ref<Map<string, number>>(new Map())
 
   const selectionCount = computed(
     () =>
@@ -39,7 +39,7 @@ export const useGalleryStore = defineStore('gallery', () => {
   const hasSelection = computed(() => selectionCount.value > 0)
 
   /** Fetch a folder's content; the server's sort wins over the local mode. */
-  async function loadContent(id: number): Promise<FolderContent> {
+  async function loadContent(id: string): Promise<FolderContent> {
     loading.value = true
     try {
       const data = await getFolderContent(id)
@@ -52,12 +52,12 @@ export const useGalleryStore = defineStore('gallery', () => {
     }
   }
 
-  async function loadSortPreference(id: number): Promise<void> {
+  async function loadSortPreference(id: string): Promise<void> {
     const { sort_by } = await getFolderSort(id)
     sortMode.value = (sort_by === 'taken' ? 'taken' : 'uploaded') as SortMode
   }
 
-  async function applySort(id: number, mode: SortMode): Promise<void> {
+  async function applySort(id: string, mode: SortMode): Promise<void> {
     sortMode.value = mode
     await setFolderSort(id, mode)
   }
@@ -95,7 +95,7 @@ export const useGalleryStore = defineStore('gallery', () => {
 
   function selectAllCards(cards: GalleryCard[]): void {
     const items = new Set<string>()
-    const albums = new Map<number, number>()
+    const albums = new Map<string, number>()
     for (const card of cards) {
       if (card.type === 'album') albums.set(card.id, albumWeight(card))
       else items.add(card.id)
@@ -108,7 +108,7 @@ export const useGalleryStore = defineStore('gallery', () => {
     searchResults.value = null
   }
 
-  function setAlbumSelection(albumId: number, itemCount: number, selected: boolean): void {
+  function setAlbumSelection(albumId: string, itemCount: number, selected: boolean): void {
     const next = new Map(selectedAlbums.value)
     if (selected) next.set(albumId, itemCount)
     else next.delete(albumId)
@@ -120,7 +120,7 @@ export const useGalleryStore = defineStore('gallery', () => {
     selectedAlbums.value = new Map()
   }
 
-  function selectAllItems(itemIds: string[], albums: [number, number][]): void {
+  function selectAllItems(itemIds: string[], albums: [string, number][]): void {
     selectedItems.value = new Set(itemIds)
     selectedAlbums.value = new Map(albums)
   }

@@ -2,7 +2,7 @@
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
 
-const API_TARGET = 'http://127.0.0.1:8008'
+const API_TARGET = process.env.SYNTH_API_TARGET ?? 'http://127.0.0.1:8008'
 
 // Pure API/data prefixes proxied to uvicorn in dev. Client-side routes
 // (/login, /settings, ...) are intentionally NOT proxied — they belong to

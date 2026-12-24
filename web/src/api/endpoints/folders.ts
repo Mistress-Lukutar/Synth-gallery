@@ -15,49 +15,49 @@ export function listFolders(): Promise<Folder[]> {
   return apiGet<Folder[]>('/api/folders')
 }
 
-export function createFolder(name: string, parent_id: number | null = null): Promise<FolderCreateResult> {
+export function createFolder(name: string, parent_id: string | null = null): Promise<FolderCreateResult> {
   return apiSend<FolderCreateResult>('/api/folders', 'POST', { name, parent_id })
 }
 
-export function renameFolder(folderId: number, name: string): Promise<FolderCreateResult> {
+export function renameFolder(folderId: string, name: string): Promise<FolderCreateResult> {
   return apiSend<FolderCreateResult>(`/api/folders/${folderId}`, 'PUT', { name })
 }
 
-export function deleteFolder(folderId: number): Promise<{ status: string }> {
+export function deleteFolder(folderId: string): Promise<{ status: string }> {
   return apiSend<{ status: string }>(`/api/folders/${folderId}`, 'DELETE')
 }
 
-export function moveFolder(folderId: number, parent_id: number | null): Promise<{ status: string }> {
+export function moveFolder(folderId: string, parent_id: string | null): Promise<{ status: string }> {
   return apiSend<{ status: string }>(`/api/folders/${folderId}/move`, 'PUT', { parent_id })
 }
 
-export function getDefaultFolder(): Promise<{ default_folder_id: number | null }> {
-  return apiGet<{ default_folder_id: number | null }>('/api/folders/user/default')
+export function getDefaultFolder(): Promise<{ default_folder_id: string | null }> {
+  return apiGet<{ default_folder_id: string | null }>('/api/folders/user/default')
 }
 
-export function getCollapsedFolders(): Promise<{ collapsed_folders: number[] }> {
-  return apiGet<{ collapsed_folders: number[] }>('/api/folders/user/collapsed')
+export function getCollapsedFolders(): Promise<{ collapsed_folders: string[] }> {
+  return apiGet<{ collapsed_folders: string[] }>('/api/folders/user/collapsed')
 }
 
-export function toggleFolderCollapse(folderId: number): Promise<{ collapsed: boolean }> {
+export function toggleFolderCollapse(folderId: string): Promise<{ collapsed: boolean }> {
   return apiSend<{ collapsed: boolean }>(`/api/folders/${folderId}/toggle-collapse`, 'POST')
 }
 
-export function setFolderSort(folderId: number, sort_by: string): Promise<SortPreference> {
+export function setFolderSort(folderId: string, sort_by: string): Promise<SortPreference> {
   return apiSend<SortPreference>(`/api/folders/${folderId}/sort`, 'PUT', { sort_by })
 }
 
-export function getFolderSort(folderId: number): Promise<SortPreference> {
+export function getFolderSort(folderId: string): Promise<SortPreference> {
   return apiGet<SortPreference>(`/api/folders/${folderId}/sort`)
 }
 
-export function setDefaultFolder(folderId: number): Promise<{ status: string }> {
+export function setDefaultFolder(folderId: string): Promise<{ status: string }> {
   return apiSend<{ status: string }>(`/api/folders/${folderId}/set-default`, 'PUT')
 }
 
 /** Folder content (subfolders + albums + items). */
 export function getFolderContent(
-  folderId: number,
+  folderId: string,
   include_covers = false,
 ): Promise<FolderContent> {
   return apiGet<FolderContent>(
@@ -66,6 +66,6 @@ export function getFolderContent(
 }
 
 /** Default folder for the initial view (server creates one if missing). */
-export function getInitialFolder(): Promise<{ folder_id: number | null }> {
-  return apiGet<{ folder_id: number | null }>('/api/user/default-folder')
+export function getInitialFolder(): Promise<{ folder_id: string | null }> {
+  return apiGet<{ folder_id: string | null }>('/api/user/default-folder')
 }

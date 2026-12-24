@@ -36,7 +36,7 @@ const suggestions = ref<Tag[]>([])
 let suggestTimer: ReturnType<typeof setTimeout> | undefined
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 
-async function navigateTo(folderId: number, mode: 'push' | 'replace'): Promise<void> {
+async function navigateTo(folderId: string, mode: 'push' | 'replace'): Promise<void> {
   gallery.clearSelection()
   gallery.clearSearch()
   gallery.searchQuery = ''
@@ -51,6 +51,7 @@ async function navigateTo(folderId: number, mode: 'push' | 'replace'): Promise<v
 }
 
 async function goDefault(): Promise<void> {
+  if (route.query.view === 'tags') return
   try {
     const { folder_id } = await getInitialFolder()
     if (folder_id) await navigateTo(folder_id, 'replace')
@@ -111,8 +112,10 @@ watch(
 watch(
   () => route.query.folder_id,
   (raw) => {
-    const id = Number(raw)
-    if (!Number.isInteger(id) || id <= 0) {
+    // The tags view owns the URL while requested — never redirect away.
+    if (route.query.view === 'tags') return
+    const id = typeof raw === 'string' ? raw : ''
+    if (!id) {
       void goDefault()
       return
     }

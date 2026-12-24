@@ -11,9 +11,9 @@ export interface AuthUser {
 }
 
 export interface Folder {
-  id: number
+  id: string // TEXT UUID
   name: string
-  parent_id: number | null
+  parent_id: string | null
   user_id: number
   item_count?: number
   share_status?: string
@@ -34,7 +34,7 @@ export interface Tag {
 // --- Folder content (GET /api/folders/{id}/content) ---
 
 export interface FolderInfo {
-  id: number
+  id: string // TEXT UUID
   name: string
   user_id: number
   permission: 'owner' | 'editor' | 'viewer'
@@ -44,7 +44,7 @@ export interface FolderInfo {
 }
 
 export interface SubfolderEntry {
-  id: number
+  id: string // TEXT UUID
   name: string
   item_count: number
   [key: string]: unknown
@@ -52,7 +52,7 @@ export interface SubfolderEntry {
 
 export interface AlbumCardItem {
   type: 'album'
-  id: number
+  id: string // TEXT UUID
   name: string
   item_count: number
   cover_item_id: string | null

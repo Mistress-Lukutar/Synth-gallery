@@ -5,7 +5,7 @@
  * container with tag autocomplete. Visibility rules follow the legacy
  * navigateToFolder/renderFolderContent conditionals.
  */
-import { onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import type { FolderInfo, Tag } from '../../api/types'
 import { useAuthStore } from '../../stores/auth'
 import { useGalleryStore, type SortMode } from '../../stores/gallery'
@@ -42,11 +42,18 @@ const sortMenuOpen = ref(false)
 const sortBtnRef = ref<HTMLElement | null>(null)
 const searchContainerRef = ref<HTMLElement | null>(null)
 
-const canUpload =
-  props.folder != null &&
-  (props.folder.permission === 'owner' || props.folder.permission === 'editor')
-const isOwner =
-  props.folder != null && auth.user != null && props.folder.user_id === auth.user.id
+// Reactive: folder info arrives after the initial render (content fetch).
+const canUpload = computed(
+  () =>
+    props.folder != null &&
+    (props.folder.permission === 'owner' || props.folder.permission === 'editor'),
+)
+const isOwner = computed(
+  () => props.folder != null && auth.user != null && props.folder.user_id === auth.user.id,
+)
+const sortLabel = computed(
+  () => `Sort: ${props.sortMode === 'taken' ? 'Date Taken' : 'Date Uploaded'}`,
+)
 
 function onSortOption(mode: SortMode): void {
   sortMenuOpen.value = false
@@ -73,8 +80,6 @@ if (typeof document !== 'undefined') {
 onBeforeUnmount(() => {
   document.removeEventListener('click', onDocumentClick)
 })
-
-const sortLabel = `Sort: ${props.sortMode === 'taken' ? 'Date Taken' : 'Date Uploaded'}`
 
 function tagColor(tag: Tag): string {
   return tag.category_color || '#6b7280'

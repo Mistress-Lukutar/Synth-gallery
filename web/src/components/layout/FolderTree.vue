@@ -4,7 +4,7 @@ import { useFoldersStore } from '../../stores/folders'
 import type { FolderTreeNode } from '../../stores/folders'
 
 defineProps<{ nodes: FolderTreeNode[]; level?: number }>()
-const emit = defineEmits<{ navigate: [folderId: number] }>()
+const emit = defineEmits<{ navigate: [folderId: string] }>()
 
 const folders = useFoldersStore()
 </script>

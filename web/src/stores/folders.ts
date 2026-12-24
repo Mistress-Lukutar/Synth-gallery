@@ -13,7 +13,7 @@ export interface FolderTreeNode extends Folder {
 
 /** Build the sidebar tree from the flat folder list (parent_id links). */
 function buildTree(flat: Folder[]): FolderTreeNode[] {
-  const byId = new Map<number, FolderTreeNode>()
+  const byId = new Map<string, FolderTreeNode>()
   for (const folder of flat) byId.set(folder.id, { ...folder, children: [] })
   const roots: FolderTreeNode[] = []
   for (const node of byId.values()) {
@@ -37,8 +37,8 @@ function buildTree(flat: Folder[]): FolderTreeNode[] {
  */
 export const useFoldersStore = defineStore('folders', () => {
   const folders = ref<Folder[]>([])
-  const collapsed = ref<Set<number>>(new Set())
-  const activeFolderId = ref<number | null>(null)
+  const collapsed = ref<Set<string>>(new Set())
+  const activeFolderId = ref<string | null>(null)
   const loaded = ref(false)
 
   const tree = computed<FolderTreeNode[]>(() => buildTree(folders.value))
@@ -50,7 +50,7 @@ export const useFoldersStore = defineStore('folders', () => {
     loaded.value = true
   }
 
-  async function toggleCollapse(folderId: number): Promise<void> {
+  async function toggleCollapse(folderId: string): Promise<void> {
     const { collapsed: isCollapsed } = await toggleFolderCollapse(folderId)
     const next = new Set(collapsed.value)
     if (isCollapsed) next.add(folderId)
@@ -58,11 +58,11 @@ export const useFoldersStore = defineStore('folders', () => {
     collapsed.value = next
   }
 
-  function setActive(folderId: number | null): void {
+  function setActive(folderId: string | null): void {
     activeFolderId.value = folderId
   }
 
-  function isCollapsed(folderId: number): boolean {
+  function isCollapsed(folderId: string): boolean {
     return collapsed.value.has(folderId)
   }
 

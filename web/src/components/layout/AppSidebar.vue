@@ -11,7 +11,7 @@ import faviconUrl from '../../assets/favicon.svg'
 import FolderTree from './FolderTree.vue'
 
 const emit = defineEmits<{
-  navigate: [folderId: number]
+  navigate: [folderId: string]
   'go-default': []
   'toggle-ai': []
   'add-folder': []
@@ -56,6 +56,7 @@ const sharedFolders = computed(() =>
 
     <div class="folder-tree">
       <div class="folder-section">
+        <div class="folder-section-header">My Folders</div>
         <FolderTree :nodes="ownFolders" @navigate="emit('navigate', $event)" />
         <div class="folder-item-wrapper">
           <span class="folder-expand-placeholder"></span>
@@ -69,6 +70,7 @@ const sharedFolders = computed(() =>
       </div>
 
       <div v-if="sharedFolders.length" class="folder-section">
+        <div class="folder-section-header">Shared with me</div>
         <FolderTree :nodes="sharedFolders" @navigate="emit('navigate', $event)" />
       </div>
     </div>

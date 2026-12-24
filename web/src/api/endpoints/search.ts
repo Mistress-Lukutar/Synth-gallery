@@ -16,19 +16,19 @@ export interface SearchResult {
 export function searchTags(
   query: string,
   limit = 50,
-  folderId?: number | null,
+  folderId?: string | null,
 ): Promise<{ tags: Tag[] }> {
   const params = new URLSearchParams({ q: query, limit: String(limit) })
-  if (folderId != null) params.set('folder_id', String(folderId))
+  if (folderId != null) params.set('folder_id', folderId)
   return apiGet<{ tags: Tag[] }>(`/api/tags/search?${params.toString()}`)
 }
 
 export function searchItems(
   tags: string,
-  folderId?: number | null,
+  folderId?: string | null,
   sort: 'uploaded' | 'taken' = 'uploaded',
 ): Promise<SearchResult> {
   const params = new URLSearchParams({ tags, sort })
-  if (folderId != null) params.set('folder_id', String(folderId))
+  if (folderId != null) params.set('folder_id', folderId)
   return apiGet<SearchResult>(`/api/search?${params.toString()}`)
 }
