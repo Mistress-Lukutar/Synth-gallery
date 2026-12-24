@@ -31,5 +31,8 @@ nul
 # Node
 node_modules/
 
+# Vue SPA build output (served by FastAPI in production)
+app/static/dist/
+
 # Runtime log
 server.log

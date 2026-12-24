@@ -1,0 +1,33 @@
+{
+  "name": "synth-gallery-web",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Synth Gallery Vue 3 SPA frontend.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "dompurify": "^3.2.4",
+    "easymde": "^2.20.0",
+    "highlight.js": "^11.11.1",
+    "katex": "^0.16.21",
+    "marked": "^15.0.0",
+    "pinia": "^3.0.2",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@types/katex": "^0.16.7",
+    "@vitejs/plugin-vue": "^5.2.3",
+    "jsdom": "^26.0.0",
+    "typescript": "~5.7.3",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.9",
+    "vue-tsc": "^2.2.8"
+  }
+}
