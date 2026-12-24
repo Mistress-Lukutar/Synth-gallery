@@ -183,7 +183,22 @@ Component-specific additions live in `<style scoped>` blocks. Vendor CSS
   SPA fallback; existing suite must stay green through the migration.
 - **E2E** (optional, later): Playwright under a subpath (reference pattern).
 
-## 7. Migration stages (one commit each)
+## 7. Progress (feat/vue3-rewrite)
+
+Done: scheme (stage 0), scaffold (1), JSON auth + login/reset views (2),
+gallery shell — sidebar/tree/header/masonry/search/selection (3a/3b),
+lightbox media view (4a), item details panel + tag editing (4b).
+Live-verified in a browser against a temp instance (login, folder tree,
+grid, search, selection, lightbox zoom/nav, details edit/save, tag add).
+
+Next: stage 5 (upload modal + batch download + folder/share modals),
+6 (albums + notes), 7 (tags view), 8 (settings + admin), 9 (AI chat),
+10 (FastAPI serves the built SPA, legacy purge, Alembic squash, AGENTS.md).
+Dev loop: `uvicorn app.main:app --port 8008` + `cd web && npm run dev`
+(proxy target overridable via `SYNTH_API_TARGET`). Note: folder/album/item
+ids are TEXT UUIDs; item tags endpoint returns `explicit_tags`.
+
+## 8. Migration stages (one commit each)
 
 | # | Stage |
 |---|-------|
