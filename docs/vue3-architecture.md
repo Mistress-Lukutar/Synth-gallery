@@ -198,11 +198,22 @@ for categories/new-tag/remap, toast stack ported to ui store + ToastStack),
 settings + admin (8: SettingsView with account/profile/password/recovery/
 WebAuthn + AI providers/models/memory/agents sections; admin users/backups/
 maintenance views; backend gained GET /api/admin/users and backup_path in
-the backups list response).
+the backups list response),
+AI chat (9: logic layer — chatEvents reducer/streamChat, aiChat store,
+endpoints, 7 ported Vitest suites; UI — AiChatPanel + conversation list,
+message parts, approval cards, composer, agent menu),
+SPA serving + purge (10: spa_fallback catch-all with base injection,
+legacy templates/static-js/vendor/tests-js deleted, page routes removed,
+AuthMiddleware no longer HTML-redirects, tests migrated to the JSON API).
+Alembic squash was deliberately NOT done: the schema is raw sqlite3 DDL
+across 15 linear revisions (no ORM metadata to autogenerate against), so a
+hand-written baseline would risk drift; the chain stays as the history.
 Regression checklist for manual testing: `.agents/regression-checklist.md`.
 Live-verified in a browser against a temp instance (login, folder tree,
 grid, search, selection, lightbox zoom/nav, details edit/save, tag add,
-album open/nav/editor/cover/add, note render/edit/save/cover).
+album open/nav/editor/cover/add, note render/edit/save/cover, tags view,
+settings sections, admin views) and — after the purge — the **built SPA
+served by FastAPI** on :8099 (login guard, gallery, AI chat panel open).
 
 SPA serving landed ahead of the purge: `app/main.py` catch-all serves the
 built `static/dist/index.html` for client-side routes (API-prefix 404 guard,

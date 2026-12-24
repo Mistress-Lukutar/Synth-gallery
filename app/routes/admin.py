@@ -6,13 +6,12 @@ Date:   2026-12-24
 Version: v2.1.1
 '''
 from fastapi import APIRouter, Request, HTTPException
-from fastapi.responses import FileResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, field_validator
 
-from ..config import APP_VERSION, BACKUP_PATH, ROOT_PATH, BASE_DIR, EXTERNAL_HOST, USE_JXL
+from ..config import BACKUP_PATH
 from ..database import create_connection
-from ..dependencies import require_user, get_csrf_token
+from ..dependencies import require_user
 from ..infrastructure.repositories import UserRepository
 from ..infrastructure.services.backup import (
     FullBackupService, backup_scheduler
@@ -22,11 +21,6 @@ from ..infrastructure.services.thumbnail import (
     regenerate_missing_thumbnails, get_thumbnail_stats
 )
 
-templates = Jinja2Templates(directory=BASE_DIR / "app" / "templates")
-templates.env.globals["base_url"] = ROOT_PATH
-templates.env.globals["app_version"] = APP_VERSION
-templates.env.globals["external_host"] = EXTERNAL_HOST
-templates.env.globals["use_jxl"] = USE_JXL
 
 router = APIRouter()
 
@@ -46,34 +40,6 @@ def require_admin(request: Request):
 
 
 # === Admin Pages ===
-
-@router.get("/admin")
-def admin_index(request: Request):
-    """Redirect to backups page."""
-    return RedirectResponse(url=f"{ROOT_PATH}/admin/backups", status_code=302)
-
-
-@router.get("/admin/backups")
-def backups_page(request: Request):
-    """Backup management page."""
-    user = require_admin(request)
-
-    full_backups = FullBackupService.list_full_backups()
-    scheduler_status = backup_scheduler.status
-
-    return templates.TemplateResponse(
-        "admin_backups.html",
-        {
-            "request": request,
-            "user": user,
-            "full_backups": full_backups,
-            "scheduler_status": scheduler_status,
-            "backup_path": str(BACKUP_PATH),
-            "csrf_token": get_csrf_token(request),
-            "base_url": ROOT_PATH
-        }
-    )
-
 
 # === Full Backup API (Database + Media) ===
 
@@ -183,31 +149,6 @@ def delete_full_backup_endpoint(request: Request, filename: str):
 
 
 # === User Management Page ===
-
-@router.get("/admin/users")
-def users_page(request: Request):
-    """User management page."""
-    user = require_admin(request)
-
-    db = create_connection()
-    try:
-        user_repo = UserRepository(db)
-        users = user_repo.list_all()
-    finally:
-        db.close()
-
-    return templates.TemplateResponse(
-        "admin_users.html",
-        {
-            "request": request,
-            "user": user,
-            "users": users,
-            "csrf_token": get_csrf_token(request),
-            "base_url": ROOT_PATH,
-            "default_admin_created": request.query_params.get("default_admin") == "1"
-        }
-    )
-
 
 # === User Management API ===
 
@@ -321,25 +262,6 @@ def set_admin_endpoint(request: Request, user_id: int, data: SetAdminRequest):
 
 
 # === Maintenance Page ===
-
-@router.get("/admin/maintenance")
-async def maintenance_page(request: Request):
-    """Maintenance tasks page - thumbnail management."""
-    user = require_admin(request)
-
-    stats = await get_thumbnail_stats()
-
-    return templates.TemplateResponse(
-        "admin_maintenance.html",
-        {
-            "request": request,
-            "user": user,
-            "stats": stats,
-            "csrf_token": get_csrf_token(request),
-            "base_url": ROOT_PATH
-        }
-    )
-
 
 # === Thumbnail Management API ===
 

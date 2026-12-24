@@ -18,7 +18,7 @@ from app.config import CSRF_COOKIE_NAME, SESSION_COOKIE
 
 def _csrf(client: TestClient) -> dict:
     """Headers carrying the double-submit CSRF token for mutations."""
-    client.get("/login")  # ensures the CSRF cookie exists
+    client.get("/api/auth/me")  # ensures the CSRF cookie exists
     return {"X-CSRF-Token": client.cookies.get(CSRF_COOKIE_NAME, "")}
 
 

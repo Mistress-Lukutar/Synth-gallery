@@ -79,10 +79,7 @@ async function onNewChat(group: { agent: AiAgent | null }): Promise<void> {
           :key="String(c.id)"
           class="ai-chat-conversation-item"
           :class="{ active: String(c.id) === String(store.activeConversationId) }"
-          @click="
-            emit('select')
-            void store.openConversation(String(c.id))
-          "
+          @click="() => { emit('select'); void store.openConversation(String(c.id)); }"
         >
           <span class="ai-chat-conversation-title" :title="c.title || 'Untitled chat'">
             {{ c.title || 'Untitled chat' }}

@@ -10,7 +10,6 @@ import hashlib
 
 from fastapi import APIRouter, Request, HTTPException, Depends
 from fastapi.responses import JSONResponse
-from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 
@@ -21,23 +20,16 @@ def _generate_fingerprint(request: Request) -> str:
     fingerprint_data = f"{user_agent}:{accept_lang}"
     return hashlib.sha256(fingerprint_data.encode()).hexdigest()
 
-from ..config import APP_VERSION, SESSION_COOKIE, SESSION_MAX_AGE, ROOT_PATH, BASE_DIR, COOKIE_SECURE, EXTERNAL_HOST, USE_JXL
+from ..config import SESSION_COOKIE, SESSION_MAX_AGE, ROOT_PATH, COOKIE_SECURE
 
-templates = Jinja2Templates(directory=BASE_DIR / "app" / "templates")
-templates.env.globals["base_url"] = ROOT_PATH
-templates.env.globals["app_version"] = APP_VERSION
-templates.env.globals["external_host"] = EXTERNAL_HOST
-templates.env.globals["use_jxl"] = USE_JXL
 from ..database import create_connection
 from ..infrastructure.repositories import (
     UserRepository, SessionRepository, WebAuthnRepository
 )
 from ..infrastructure.services.webauthn import WebAuthnService, get_rp_id_from_origin, get_origin_from_host
 from ..infrastructure.services.encryption import EncryptionService, dek_cache
-from ..dependencies import get_csrf_token
 
 router = APIRouter(prefix="/api/webauthn", tags=["webauthn"])
-settings_router = APIRouter(tags=["settings"])
 
 
 def _get_webauthn_params(request: Request) -> tuple[str, str]:
@@ -402,38 +394,4 @@ def check_user_has_keys(username: str):
         db.close()
 
 
-# === Settings Page ===
-
-@settings_router.get("/settings")
-def settings_page(request: Request):
-    """User settings page."""
-    session_id = request.cookies.get(SESSION_COOKIE)
-    if not session_id:
-        from fastapi.responses import RedirectResponse
-        return RedirectResponse(url=f"{ROOT_PATH}/login", status_code=302)
-
-    db = create_connection()
-    try:
-        session_repo = SessionRepository(db)
-        session = session_repo.get_valid(session_id)
-        if not session:
-            from fastapi.responses import RedirectResponse
-            return RedirectResponse(url=f"{ROOT_PATH}/login", status_code=302)
-
-        user_repo = UserRepository(db)
-        user = user_repo.get_by_id(session["user_id"])
-        if not user:
-            from fastapi.responses import RedirectResponse
-            return RedirectResponse(url=f"{ROOT_PATH}/login", status_code=302)
-
-        return templates.TemplateResponse(
-            "settings.html",
-            {
-                "request": request,
-                "user": dict(user),
-                "csrf_token": get_csrf_token(request),
-                "base_url": ROOT_PATH
-            }
-        )
-    finally:
         db.close()

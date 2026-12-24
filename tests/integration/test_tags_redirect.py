@@ -47,6 +47,6 @@ class TestTagsPageRedirect:
         assert location.endswith("/?view=tags&tag=two%20words")
 
     def test_unauthenticated_get_not_content(self, client: TestClient):
-        """Unauthenticated GET /tags redirects to login (not 200/302-to-content)."""
+        """Unauthenticated GET /tags is rejected (401), not served as content."""
         resp = client.get("/tags")
-        assert _redirected_to_login(resp)
+        assert resp.status_code == 401

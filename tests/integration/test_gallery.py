@@ -12,121 +12,19 @@ Verifies:
 - File access control
 - Thumbnail generation
 - Sort order'''
+def json_login(client, username: str, password: str) -> None:
+    """Log in through the JSON auth API (the legacy form route is gone)."""
+    response = client.post(
+        "/api/auth/login",
+        json={"username": username, "password": password},
+    )
+    assert response.status_code == 200, "JSON login should succeed"
+
+
 from fastapi.testclient import TestClient
 from app.config import CSRF_COOKIE_NAME
 
 
-class TestGalleryView:
-    """Test main gallery page."""
-    
-    def test_gallery_shows_user_content(
-        self,
-        authenticated_client: TestClient,
-        test_folder: str,
-        test_image_bytes: bytes
-    ):
-        """Gallery should display user's photos and folders."""
-        # Upload photo to folder
-        authenticated_client.post(
-            "/api/uploads",
-            data={"folder_id": test_folder},
-            files={"file": ("gallery_item.jpg", test_image_bytes, "image/jpeg")}
-        )
-        
-        # View folder
-        response = authenticated_client.get(f"/?folder_id={test_folder}")
-        
-        assert response.status_code == 200
-        # Should contain photo reference
-        assert "gallery_item" in response.text or test_folder in response.text
-    
-    def test_gallery_defaults_to_user_default_folder(
-        self,
-        authenticated_client: TestClient,
-        test_user: dict
-    ):
-        """Gallery without folder_id should return SPA shell with default folder."""
-        response = authenticated_client.get("/", follow_redirects=False)
-
-        # SPA shell returned (no redirect needed)
-        assert response.status_code == 200
-        # Should contain INITIAL_FOLDER_ID variable for SPA to load
-        assert "INITIAL_FOLDER_ID" in response.text
-
-
-class TestDeepLinkResolution:
-    """Copy-link deep URLs carry 12-char id prefixes; the gallery route
-    resolves them server-side into full ids + containing album."""
-
-    def test_short_folder_and_photo_ids_resolve(
-        self,
-        authenticated_client: TestClient,
-        test_folder: str,
-        uploaded_photo: dict
-    ):
-        """Short folder_id/photo_id resolve to full ids in the page."""
-        response = authenticated_client.get(
-            f"/?folder_id={test_folder[:12]}&photo_id={uploaded_photo['id'][:12]}"
-        )
-
-        assert response.status_code == 200
-        assert f"window.__DEEP_LINK_PHOTO_ID = '{uploaded_photo['id']}'" in response.text
-        assert f"window.INITIAL_FOLDER_ID = '{test_folder}'" in response.text
-
-    def test_short_photo_id_resolves_album_membership(
-        self,
-        authenticated_client: TestClient,
-        test_folder: str,
-        uploaded_photo: dict,
-        csrf_token: str
-    ):
-        """A photo inside an album resolves with its album id."""
-        response = authenticated_client.post(
-            "/api/albums",
-            json={
-                "name": "Deep Link Album",
-                "folder_id": test_folder,
-                "item_ids": [uploaded_photo["id"]]
-            },
-            headers={"X-CSRF-Token": csrf_token}
-        )
-        assert response.status_code == 200
-        album_id = response.json()["album_id"]
-
-        response = authenticated_client.get(
-            f"/?folder_id={test_folder[:12]}&photo_id={uploaded_photo['id'][:12]}"
-        )
-
-        assert response.status_code == 200
-        assert f"window.__DEEP_LINK_PHOTO_ID = '{uploaded_photo['id']}'" in response.text
-        assert f"window.__DEEP_LINK_ALBUM_ID = '{album_id}'" in response.text
-
-    def test_unknown_photo_prefix_falls_back_to_client(
-        self,
-        authenticated_client: TestClient,
-        test_folder: str
-    ):
-        """An unresolvable photo prefix leaves deep-link vars empty."""
-        response = authenticated_client.get(
-            f"/?folder_id={test_folder[:12]}&photo_id=000000000000"
-        )
-
-        assert response.status_code == 200
-        assert "window.__DEEP_LINK_PHOTO_ID = ''" in response.text
-
-    def test_full_ids_still_resolve(
-        self,
-        authenticated_client: TestClient,
-        test_folder: str,
-        uploaded_photo: dict
-    ):
-        """Full-id deep links keep working (and get the album hint slot)."""
-        response = authenticated_client.get(
-            f"/?folder_id={test_folder}&photo_id={uploaded_photo['id']}"
-        )
-
-        assert response.status_code == 200
-        assert f"window.__DEEP_LINK_PHOTO_ID = '{uploaded_photo['id']}'" in response.text
 class TestFileAccessControl:
     """Test file access permissions."""
     
@@ -157,18 +55,10 @@ class TestFileAccessControl:
         folder_id = folder_repo.create("SharedFiles", second_user["id"])
         
         # Get CSRF token first
-        client.get("/login")
+        client.get("/api/auth/me")
         csrf_token = client.cookies.get(CSRF_COOKIE_NAME, "")
         
-        client.post(
-            "/login",
-            data={
-                "username": second_user["username"], 
-                "password": second_user["password"],
-                "csrf_token": csrf_token
-            },
-            follow_redirects=False
-        )
+        json_login(client, second_user["username"], second_user["password"])
         
         # Get fresh CSRF token after login
         csrf_token = client.cookies.get(CSRF_COOKIE_NAME, "")
@@ -187,18 +77,10 @@ class TestFileAccessControl:
         
         # First user accesses file
         client.cookies.clear()
-        client.get("/login")
+        client.get("/api/auth/me")
         csrf_token = client.cookies.get(CSRF_COOKIE_NAME, "")
         
-        client.post(
-            "/login",
-            data={
-                "username": test_user["username"], 
-                "password": test_user["password"],
-                "csrf_token": csrf_token
-            },
-            follow_redirects=False
-        )
+        json_login(client, test_user["username"], test_user["password"])
         
         response = client.get(f"/files/{photo_id}")
         
@@ -220,18 +102,10 @@ class TestFileAccessControl:
         private_folder = folder_repo.create("PrivateFiles", second_user["id"])
         
         # Get CSRF token
-        client.get("/login")
+        client.get("/api/auth/me")
         csrf_token = client.cookies.get(CSRF_COOKIE_NAME, "")
         
-        client.post(
-            "/login",
-            data={
-                "username": second_user["username"], 
-                "password": second_user["password"],
-                "csrf_token": csrf_token
-            },
-            follow_redirects=False
-        )
+        json_login(client, second_user["username"], second_user["password"])
         
         # Get fresh CSRF token
         csrf_token = client.cookies.get(CSRF_COOKIE_NAME, "")
@@ -247,11 +121,7 @@ class TestFileAccessControl:
         
         # First user (unrelated) tries to access
         client.cookies.clear()
-        client.post(
-            "/login",
-            data={"username": test_user["username"], "password": test_user["password"]},
-            follow_redirects=False
-        )
+        json_login(client, test_user["username"], test_user["password"])
         
         response = client.get(f"/files/{photo_id}")
         
@@ -314,18 +184,10 @@ class TestThumbnailAccess:
         private_folder = folder_repo.create("ThumbPrivate", second_user["id"])
         
         # Get CSRF token
-        client.get("/login")
+        client.get("/api/auth/me")
         csrf_token = client.cookies.get(CSRF_COOKIE_NAME, "")
         
-        client.post(
-            "/login",
-            data={
-                "username": second_user["username"], 
-                "password": second_user["password"],
-                "csrf_token": csrf_token
-            },
-            follow_redirects=False
-        )
+        json_login(client, second_user["username"], second_user["password"])
         
         # Get fresh CSRF token
         csrf_token = client.cookies.get(CSRF_COOKIE_NAME, "")
@@ -341,11 +203,7 @@ class TestThumbnailAccess:
         
         # Unrelated user tries to get thumbnail
         client.cookies.clear()
-        client.post(
-            "/login",
-            data={"username": test_user["username"], "password": test_user["password"]},
-            follow_redirects=False
-        )
+        json_login(client, test_user["username"], test_user["password"])
         
         response = client.get(f"/files/{photo_id}/thumbnail")
         

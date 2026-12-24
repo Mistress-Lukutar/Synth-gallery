@@ -81,10 +81,13 @@ class TestAlbumCreation:
         album_id = album_repo.create(folder_id, second_user["id"], "Shared Album")
         
         # Login as first user (viewer)
-        resp = client.post("/login", data={
-            "username": test_user["username"],
-            "password": test_user["password"]
-        })
+        resp = client.post(
+            "/api/auth/login",
+            json={
+                "username": test_user["username"],
+                "password": test_user["password"],
+            },
+        )
         assert resp.status_code == 200
         
         # Viewer should be able to access the album

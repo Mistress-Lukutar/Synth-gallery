@@ -212,21 +212,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if authenticated:
             return await call_next(request)
 
-        # No valid session - redirect to login with next parameter.
-        # API GETs get a 401 JSON instead: HTML redirects are useless to the
-        # SPA fetch layer (and would be followed into the login page).
+        # No valid session. API GETs get a 401 JSON: HTML redirects are
+        # useless to the SPA fetch layer. Non-API GETs fall through to the
+        # SPA catch-all shell — the client-side router guard owns the
+        # redirect to the login view now that page routes are gone.
         if request.method == "GET" and not check_path.startswith("/api/"):
-            next_url = request.url.path
-            if request.url.query:
-                next_url += f"?{request.url.query}"
-            # Validate next_url to prevent open redirects
-            if not next_url.startswith("/") or next_url.startswith("//") or next_url.startswith("/\\"):
-                next_url = f"{ROOT_PATH}/"
-            # URL-encode next parameter to preserve query string
-            login_url = f"{ROOT_PATH}/login?next={quote(next_url, safe='')}"
-            return RedirectResponse(url=login_url, status_code=302)
+            return await call_next(request)
 
-        # For API calls, return 401
         return JSONResponse(status_code=401, content={"detail": "Not authenticated"})
 
 

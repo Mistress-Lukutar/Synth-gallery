@@ -16,6 +16,37 @@ Synth Gallery is a **personal media vault** with server-side encryption, hardwar
 - **AI Agents**: per-user chat personas (system prompt + explicit tool allow-list) with three seeded built-ins; every mutating tool call pauses the turn for an approval card in the chat (optional per-chat "always allow")
 - **Backup & Recovery**: Full backups with integrity verification and recovery keys; the newest archive is prefixed `latest-`, and rotation moves that prefix to the newly created backup
 
+## Vue 3 SPA Frontend (`web/`)
+
+The Jinja2 + vanilla-JS frontend was replaced by a Vue 3 SPA (branch
+`feat/vue3-rewrite`, v3 major). The legacy `app/templates/`, `app/static/js/`,
+`app/static/style.css` and `app/static/vendor/` are **gone**; the full scheme
+lives in `docs/vue3-architecture.md`.
+
+- **Layout**: `web/src/` — `api/` (fetch wrapper `client.ts`, SSE reader
+  `sse.ts`, `endpoints/*` one module per domain), `stores/` (Pinia: auth,
+  folders, gallery, lightbox, tags, aiChat, ui, settings-ish), `components/`
+  (layout/ gallery/ tags/ settings/ ai-chat/ common/), `views/` (Gallery,
+  Login, ResetPassword, Settings, Admin{Users,Backups,Maintenance}),
+  `lib/` (markdown SynthMD successor, tagLinks, noteHelpers, agentIcons,
+  searchQuery, webauthn), `composables/useMasonry.ts`.
+- **Serving**: Vite builds to `app/static/dist`; `app/main.py` `spa_fallback`
+  catch-all serves `index.html` for client-side routes (API-prefix 404 guard,
+  absolute asset rewrite, injects `window.__SYNTH_BASE_URL__` and
+  `window.__SYNTH_USE_JXL__`). `GET /tags` still 302-redirects to
+  `/?view=tags` for old bookmarks.
+- **Auth model unchanged**: cookie session + double-submit CSRF + server-side
+  DEK; JSON auth endpoints under `/api/auth/*`.
+- **Dev loop**: `uvicorn app.main:app --port 8008` + `cd web && npm run dev`
+  (Vite proxies `/api`, `/files`, `/upload-bulk`, `/upload-album` to uvicorn;
+  override target with `SYNTH_API_TARGET`). Note: `__Host-` cookies need the
+  Secure flag — do not set `COOKIE_SECURE=false` for browser testing.
+- **Gates**: `cd web && npm run typecheck && npm test && npm run build`
+  (vue-tsc strict + Vitest + build into `app/static/dist`).
+- **Design parity**: component DOM/class names mirror the legacy markup 1:1;
+  the legacy stylesheet is carried over verbatim, so the dark theme is
+  pixel-identical.
+
 ## Technology Stack
 
 | Component | Technology |
@@ -24,9 +55,9 @@ Synth Gallery is a **personal media vault** with server-side encryption, hardwar
 | Web Framework | FastAPI 0.129.0 |
 | Server | Uvicorn 0.41.0 |
 | Database | SQLite (sqlite3 module; SQLAlchemy engine + Alembic for schema migrations) |
-| Templates | Jinja2 3.1.6 |
-| Styling | Vanilla CSS |
-| Frontend JS | Vanilla JavaScript (modular) |
+| Frontend | Vue 3.5 SPA (`web/`: Vite 6, TypeScript strict, Pinia, Vue Router 4) |
+| Styling | Vanilla CSS (legacy stylesheet carried verbatim as `web/src/styles/app.css`) |
+| Frontend tests | Vitest (`web/tests/`, ported from the legacy Jest suites) |
 | Image Processing | Pillow 12.1.1 |
 | Video Processing | ffmpeg / ffprobe (external binary; gyan.dev full build) |
 | Encryption | cryptography (AES-256-GCM, chunked streaming envelope) |
@@ -123,38 +154,20 @@ Synth-Gallery/
 │   │       ├── files.py              # File serving
 │   │       ├── uploads.py            # Upload handling
 │   │       └── deps.py               # Gallery dependencies
-│   ├── static/                   # Static assets
-│   │   ├── style.css
-│   │   └── js/                       # Classic-script IIFE modules
-│   │       ├── core.js               # Core utilities
-│   │       ├── init.js               # Initialization
-│   │       ├── navigation.js         # Navigation
-│   │       ├── upload.js             # Upload handling
-│   │       ├── ai-agents-icons.js    # Agent avatar icon/color presets
-│   │       ├── ai-chat.js            # AI chat panel (SSE streaming, tool cards, agent picker)
-│   │       ├── settings-ai-agents.js # AI agent CRUD (settings tab)
-│   │       ├── settings-ai.js        # AI provider settings tab logic
-│   │       ├── md-render.js          # Shared Markdown renderer (window.SynthMD): marked + DOMPurify + KaTeX ($$, \[..\], \(..\), $..$); math is pre-extracted into placeholders so marked never mangles formulas; consumers: gallery-notes, ai-chat, tags-page, gallery-tags (Jest-tested)
-│   │       ├── tag-links.js          # [[tag]] wiki-link helpers for tag descriptions (Jest-tested)
-│   │       └── gallery-*.js          # Gallery features
-│   └── templates/                # Jinja2 templates
-│       ├── base.html
-│       ├── login.html
-│       ├── gallery.html
-│       ├── settings.html
-│       ├── reset_password.html
-│       ├── admin_users.html
-│       ├── admin_backups.html
-│       └── admin_maintenance.html
+│   └── static/                   # Static assets
+│       └── dist/                 # Vite build output (gitignored)
+├── web/                          # Vue 3 SPA (see "Vue 3 SPA Frontend" above)
+│   ├── package.json  vite.config.ts  tsconfig.json  index.html
+│   ├── src/                      # api/ stores/ components/ views/ lib/ composables/ styles/
+│   └── tests/                    # Vitest suites (ported from the legacy Jest tests)
 ├── migrations/                   # Alembic migration environment
 │   ├── env.py                    # Online migrations via app.database.get_engine()
 │   ├── migration_utils.py        # rebuild_table / backup helpers (SQLite specifics)
-│   └── versions/                 # Revisions 0001-0014
-├── tests/                        # Test suite
+│   └── versions/                 # Revisions 0001-0015
+├── tests/                        # pytest backend suite
 │   ├── conftest.py               # pytest fixtures
 │   ├── integration/              # Integration tests
 │   ├── unit/                     # Unit tests
-│   ├── js/                       # Jest frontend unit tests
 │   ├── e2e/                      # Playwright E2E (optional)
 │   └── manual/                   # Manual test checklist
 ├── uploads/                      # Uploaded files (server-side encrypted)
@@ -163,7 +176,6 @@ Synth-Gallery/
 ├── backups/                      # Backup storage
 ├── gallery.db                    # SQLite database
 ├── pyproject.toml                # Project configuration and dependencies (PEP 621)
-├── package.json                  # Jest configuration (frontend unit tests)
 ├── Start.bat                     # Windows startup script
 └── AGENTS.md                     # This file
 ```
@@ -303,7 +315,7 @@ for each plaintext chunk (CHUNK_SIZE bytes, last may be shorter):
 - **Already-JXL skip**: images with `content_type == 'image/jxl'` OR magic-byte detection (`is_jxl_content`) pass through untouched — never re-encoded.
 - cjxl constraint: JPEG inputs in lossy mode receive `--lossless_jpeg=0` because cjxl defaults to `--lossless_jpeg=1` and rejects a quality setting while it is active.
 - **Encoder API**: `encode_to_lossless_jxl(source, is_jpeg=None, effort=None)` → `encode_to_jxl(source, is_jpeg=None, effort=None, quality=None)`; `quality=None` keeps lossless behavior. The batch-download path (`image_conversion.py`, `options.format == 'jxl'`) calls it without `quality` — downloads remain lossless-only (unchanged).
-- **Upload modal controls** (`base.html` `#upload-options`): a quality slider (1–100, default 95; 100 = lossless — the value label switches to "Lossless") with `min size / balanced / lossless` scale hints underneath, plus an effort slider (1–9, default 7). Lossy/lossless is derived from the quality slider (quality < 100 → lossy), there is no separate checkbox. Rendered only when `window.SYNTH_USE_JXL === true` (Jinja env global `use_jxl` set in the four modules that create `Jinja2Templates`). `upload.js` appends the three fields to the FormData of all upload paths.
+- **Upload modal controls** (`web/src/components/gallery/UploadModal.vue`): a quality slider (1–100, default 95; 100 = lossless — the value label switches to "Lossless") with `min size / balanced / lossless` scale hints underneath, plus an effort slider (1–9, default 7). Lossy/lossless is derived from the quality slider (quality < 100 → lossy), there is no separate checkbox. Rendered only when `window.__SYNTH_USE_JXL__ === true` (injected by the `spa_fallback` shell). `endpoints/uploads.ts` appends the three fields (`jxl_lossless`, `jxl_quality`, `jxl_effort`) to the FormData of all upload paths.
 - EXIF and embedded metadata are preserved inside the JXL container
 - Thumbnails continue to be generated as JPEG
 - Files with `content_type == image/jxl` are served as JXL when the client sends `Accept: image/jxl`
@@ -786,7 +798,11 @@ circular).
 The standalone `/tags` page no longer exists — tag management is rendered
 inside the gallery main area as an SPA view (like folder navigation):
 
-- **Hidden container**: `app/templates/gallery.html` has a hidden `<div id="tags-view">` with the full tag management UI (toolbar, `#tag-list`, `#pagination-info`, `#detail-panel`, and three admin modals `#categories-modal` / `#remap-tag-modal` / `#new-tag-modal` wrapped in `{% if user and user.is_admin %}`). It also sets `window.__isAdmin` and loads `tag-links.js` + `tags-page.js` at the end of the content block.
+- **Vue 3 replacement**: the tags view is `web/src/components/tags/TagsView.vue`
+  (+ `TagDetailPanel.vue`, `TagsModals.vue`, `stores/tags.ts`), rendered inside
+  `GalleryView` when `?view=tags`; the legacy hidden-container/IIFE implementation
+  described below was removed with the frontend purge.
+- **Hidden container** (legacy, removed): `app/templates/gallery.html` had a hidden `<div id="tags-view">` with the full tag management UI (toolbar, `#tag-list`, `#pagination-info`, `#detail-panel`, and three admin modals `#categories-modal` / `#remap-tag-modal` / `#new-tag-modal` wrapped in `{% if user and user.is_admin %}`). It also set `window.__isAdmin` and loaded `tag-links.js` + `tags-page.js` at the end of the content block.
 - **SPA switching**: `app/static/js/navigation.js` provides `window.showTagsView(pushState=true|'replace'|false)`, `window.hideTagsView()`, and `window.isTagsViewVisible()`. `navigateToFolder` / `navigateToDefaultFolder` hide the tags view on entry; a delegated `document` click handler intercepts `a[href$="view=tags"]` links (sidebar, details panel) on the gallery page only. The `popstate` handler routes on `{tagsView: true}` vs `{folderId}` / no-state.
 - **URL**: `history.replaceState({tagsView: true}, ...)` writes `?view=tags[&tag=<name>]`. Deep links resolve via `app/routes/admin_tags.py`: `GET /tags` is a 302 redirect to `/?view=tags` (preserves `?tag=<name>`, URL-encoded); old template `app/templates/tags.html` was deleted.
 - **Tag categories**: `app/static/js/tags-page.js` init is now a lazy idempotent `window.initTagsPage()` (guarded by `window.__tagsPageInited`). Categories are fetched from `GET /api/tag-categories` instead of the server-rendered `window.__categories`; they populate `#new-tag-category` / `#edit-category` via `updateCategorySelectOptions`. The legacy auto-init IIFE runs only when `#tags-view` is absent (old page mode, kept for safety). The whole file is a classic-script IIFE: only `initTagsPage`, `navigateToTagByName` and the functions used by generated inline `onclick` handlers are exported on `window` — its internal `csrfFetch`/`getCsrfToken` must never shadow the `core.js` globals (they prefix `BASE_URL`, so shadowing made every gallery delete/move/copy hit `/synth/synth/api/...` and 404; regression test `tests/js/tags-page-isolation.test.js`).
@@ -856,27 +872,28 @@ by-value path imports there.
 E2E tests (`tests/e2e/`) drive a live server via Playwright and are
 skipped automatically when `pytest-playwright` is not installed.
 
-### JavaScript Unit Tests (Jest)
+### Frontend Unit Tests (Vitest)
 
-Frontend pure helpers (date parsing, masonry math, URL building, search
-query parsing) are unit-tested with Jest + jsdom under `tests/js/`:
+Frontend pure helpers (SSE frames, masonry math, search/note/tag-link
+parsing, markdown math extraction, chat state machine, selection weights)
+are unit-tested with Vitest + jsdom under `web/tests/`:
 
 ```bash
+cd web
 npm install   # once
-npm test      # or: npx jest
+npm test      # vitest run
 ```
 
-The static JS files are classic-script IIFE modules; testable helpers are
-exported through a CommonJS guard (`if (typeof module !== 'undefined' && module.exports)`)
-that is inert in the browser. When you add logic to a gallery module,
-extract the pure part and cover it with a Jest test.
+When you add frontend logic, extract the pure part into `web/src/lib/` and
+cover it with a Vitest suite; behavior contracts from the legacy Jest suites
+were ported 1:1 and must stay green.
 
 ### Test Structure
 
 - `conftest.py`: Contains fixtures for isolated test environments
 - `integration/`: Integration tests for routes and workflows
 - `unit/`: Unit tests for individual components
-- `js/`: Jest frontend unit tests (run with `npm test`)
+- `web/tests/`: Vitest frontend suites (run with `cd web && npm test`)
 
 ### Key Fixtures
 

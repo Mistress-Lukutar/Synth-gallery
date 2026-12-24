@@ -248,6 +248,11 @@ async function onUploaded(): Promise<void> {
   }
 }
 
+function closeDownloadModal(): void {
+  downloadOpen.value = false
+  downloadSingleId.value = null
+}
+
 /** Album/note edits inside the lightbox: refresh the folder behind it. */
 async function refreshFolder(): Promise<void> {
   if (gallery.folderId) {
@@ -375,10 +380,7 @@ async function deleteSelected(): Promise<void> {
   <DownloadModal
     :open="downloadOpen"
     :single-item-id="downloadSingleId"
-    @close="
-      downloadOpen = false
-      downloadSingleId = null
-    "
+    @close="closeDownloadModal"
   />
 
   <AlbumModal

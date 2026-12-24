@@ -25,7 +25,7 @@ from .routes.folders import router as folders_router, users_router
 from .routes.tags import router as tags_router
 from .routes.admin import router as admin_router
 from .routes.admin_tags import router as admin_tags_router
-from .routes.webauthn import router as webauthn_router, settings_router
+from .routes.webauthn import router as webauthn_router
 from .routes.user_settings import router as user_settings_router
 from .routes.ai_provider_settings import router as ai_provider_settings_router
 from .routes.ai_chat import router as ai_chat_router
@@ -64,7 +64,6 @@ app.include_router(users_router)
 app.include_router(tags_router)
 app.include_router(admin_router)
 app.include_router(webauthn_router)
-app.include_router(settings_router)
 app.include_router(user_settings_router)
 app.include_router(admin_tags_router)
 app.include_router(ai_provider_settings_router)

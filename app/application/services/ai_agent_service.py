@@ -20,7 +20,7 @@ from .ai_tools import MEMORY_TOOL_NAMES, TOOL_REGISTRY
 logger = get_logger(__name__)
 
 # Preset icon names / palette size shared with the frontend
-# (app/static/js/ai-agents-icons.js must stay in sync).
+# (web/src/lib/agentIcons.ts must stay in sync).
 AGENT_ICONS = (
     "sparkles",
     "tag",

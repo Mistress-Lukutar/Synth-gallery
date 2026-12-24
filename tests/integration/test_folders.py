@@ -12,6 +12,15 @@ Verifies:
 - Permission system (owner, editor, viewer)
 - Folder tree structure
 - Sharing functionality'''
+def json_login(client, username: str, password: str) -> None:
+    """Log in through the JSON auth API (the legacy form route is gone)."""
+    response = client.post(
+        "/api/auth/login",
+        json={"username": username, "password": password},
+    )
+    assert response.status_code == 200, "JSON login should succeed"
+
+
 import pytest
 from fastapi.testclient import TestClient
 from app.config import CSRF_COOKIE_NAME
@@ -90,16 +99,13 @@ class TestFolderPermissions:
         private_folder = folder_repo.create("Private", second_user["id"])
         
         # First user tries to access
-        client.post(
-            "/login",
-            data={"username": test_user["username"], "password": test_user["password"]},
-            follow_redirects=False
-        )
-        
-        response = client.get(f"/?folder_id={private_folder}")
-        
+        json_login(client, test_user["username"], test_user["password"])
+
+        # The page route is gone; access control lives on the API now.
+        response = client.get(f"/api/folders/{private_folder}/content")
+
         # Should be forbidden
-        assert response.status_code in [403, 302]  # 403 or redirect
+        assert response.status_code == 403
     
     def test_shared_folder_accessible_to_viewer(
         self,
@@ -118,11 +124,7 @@ class TestFolderPermissions:
         perm_repo.grant(shared_folder, test_user["id"], "viewer", second_user["id"])
         
         # First user accesses
-        client.post(
-            "/login",
-            data={"username": test_user["username"], "password": test_user["password"]},
-            follow_redirects=False
-        )
+        json_login(client, test_user["username"], test_user["password"])
         
         response = client.get(f"/?folder_id={shared_folder}")
         
@@ -146,11 +148,7 @@ class TestFolderPermissions:
         perm_repo.grant(shared_folder, test_user["id"], "viewer", second_user["id"])
         
         # First user tries to upload
-        client.post(
-            "/login",
-            data={"username": test_user["username"], "password": test_user["password"]},
-            follow_redirects=False
-        )
+        json_login(client, test_user["username"], test_user["password"])
         csrf_token = client.cookies.get(CSRF_COOKIE_NAME, "")
 
         response = client.post(
@@ -180,18 +178,10 @@ class TestFolderPermissions:
         perm_repo.grant(shared_folder, test_user["id"], "editor", second_user["id"])
         
         # First user uploads - get CSRF token first
-        client.get("/login")
+        client.get("/api/auth/me")
         csrf_token = client.cookies.get(CSRF_COOKIE_NAME, "")
         
-        client.post(
-            "/login",
-            data={
-                "username": test_user["username"], 
-                "password": test_user["password"],
-                "csrf_token": csrf_token
-            },
-            follow_redirects=False
-        )
+        json_login(client, test_user["username"], test_user["password"])
         
         # Get fresh CSRF token after login
         csrf_token = client.cookies.get(CSRF_COOKIE_NAME, "")
@@ -310,11 +300,7 @@ class TestFolderDeletion:
         perm_repo.grant(folder_id, test_user["id"], "editor", second_user["id"])
         
         # Editor (not owner) tries to delete
-        client.post(
-            "/login",
-            data={"username": test_user["username"], "password": test_user["password"]},
-            follow_redirects=False
-        )
+        json_login(client, test_user["username"], test_user["password"])
         
         # Assuming API endpoint exists
         response = client.delete(f"/api/folders/{folder_id}")

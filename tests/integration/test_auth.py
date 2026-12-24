@@ -12,6 +12,15 @@ Verifies:
 - Session management
 - Protected route access
 - CSRF protection'''
+def json_login(client, username: str, password: str) -> None:
+    """Log in through the JSON auth API (the legacy form route is gone)."""
+    response = client.post(
+        "/api/auth/login",
+        json={"username": username, "password": password},
+    )
+    assert response.status_code == 200, "JSON login should succeed"
+
+
 from fastapi.testclient import TestClient
 from app.config import SESSION_COOKIE, CSRF_COOKIE_NAME
 
@@ -21,48 +30,45 @@ class TestLoginFlow:
     
     def test_login_page_accessible_without_auth(self, client: TestClient):
         """Login page should be accessible without authentication."""
-        response = client.get("/login")
-        assert response.status_code == 200
-        assert "login" in response.text.lower()
+        response = client.get("/api/auth/me")
+        assert response.status_code == 401
     
     def test_login_with_valid_credentials(self, client: TestClient, test_user: dict):
         """Valid credentials should create session and redirect."""
         response = client.post(
-            "/login",
-            data={
+            "/api/auth/login",
+            json={
                 "username": test_user["username"],
-                "password": test_user["password"]
+                "password": test_user["password"],
             },
-            follow_redirects=False
         )
-        
-        assert response.status_code == 302
-        assert "/" in response.headers.get("location", "")
+
+        assert response.status_code == 200
         assert SESSION_COOKIE in response.cookies
     
     def test_login_with_invalid_password(self, client: TestClient, test_user: dict):
         """Invalid password should return 401 and show error."""
         response = client.post(
-            "/login",
-            data={
+            "/api/auth/login",
+            json={
                 "username": test_user["username"],
-                "password": "wrongpassword"
-            }
+                "password": "wrongpassword",
+            },
         )
-        
+
         assert response.status_code == 401
         assert "invalid" in response.text.lower() or "error" in response.text.lower()
     
     def test_login_with_nonexistent_user(self, client: TestClient):
         """Login with non-existent user should fail."""
         response = client.post(
-            "/login",
-            data={
+            "/api/auth/login",
+            json={
                 "username": "nonexistent",
-                "password": "somepass"
-            }
+                "password": "somepass",
+            },
         )
-        
+
         assert response.status_code == 401
 
 
@@ -70,17 +76,16 @@ class TestSessionManagement:
     """Test session cookie and access control."""
     
     def test_protected_route_redirects_when_not_authenticated(self, client: TestClient):
-        """Unauthenticated users should be redirected to login."""
-        response = client.get("/", follow_redirects=False)
-        
-        assert response.status_code == 302
-        assert "/login" in response.headers.get("location", "")
+        """Unauthenticated API access is rejected with 401."""
+        response = client.get("/api/folders", follow_redirects=False)
+
+        assert response.status_code == 401
     
     def test_protected_route_accessible_when_authenticated(
         self, authenticated_client: TestClient
     ):
         """Authenticated users should access gallery."""
-        response = authenticated_client.get("/")
+        response = authenticated_client.get("/api/folders")
         
         assert response.status_code == 200
         # Should contain gallery elements, not login form
@@ -89,7 +94,7 @@ class TestSessionManagement:
     def test_logout_clears_session(self, authenticated_client: TestClient):
         """Logout should clear session and redirect to login."""
         # Verify we can access protected route
-        response = authenticated_client.get("/")
+        response = authenticated_client.get("/api/folders")
         assert response.status_code == 200
         
         # Logout
@@ -97,25 +102,24 @@ class TestSessionManagement:
         assert response.status_code == 302
         assert "/login" in response.headers.get("location", "")
         
-        # Verify session cleared - should redirect to login
-        response = authenticated_client.get("/", follow_redirects=False)
-        assert response.status_code == 302
+        # Verify session cleared - API access is rejected again
+        response = authenticated_client.get("/api/folders", follow_redirects=False)
+        assert response.status_code == 401
     
     def test_session_persists_across_requests(self, client: TestClient, test_user: dict):
         """Session cookie should persist across multiple requests."""
         # Login
         client.post(
-            "/login",
-            data={
+            "/api/auth/login",
+            json={
                 "username": test_user["username"],
-                "password": test_user["password"]
+                "password": test_user["password"],
             },
-            follow_redirects=False
         )
-        
+
         # Multiple requests should all be authenticated
         for _ in range(3):
-            response = client.get("/")
+            response = client.get("/api/folders")
             assert response.status_code == 200
 
 
@@ -124,7 +128,7 @@ class TestCSRFProtection:
     
     def test_csrf_cookie_set_on_login_page(self, client: TestClient):
         """CSRF cookie should be set when visiting login."""
-        response = client.get("/login")
+        response = client.get("/api/auth/me")
         
         assert CSRF_COOKIE_NAME in response.cookies
     
@@ -157,15 +161,8 @@ class TestEncryptionIntegration:
         # Note: May or may not be None depending on user creation flow
         
         # Login
-        client.post(
-            "/login",
-            data={
-                "username": test_user["username"],
-                "password": test_user["password"]
-            },
-            follow_redirects=False
-        )
-        
+        json_login(client, test_user["username"], test_user["password"])
+
         # Should have user data after login
         user_after = user_repo.get_by_id(test_user["id"])
         assert user_after is not None
@@ -175,16 +172,15 @@ class TestEncryptionIntegration:
         """DEK should be cached in memory after login."""
         from app.infrastructure.services.encryption import dek_cache
         
-        # Login
+        # Login through the JSON API
         client.post(
-            "/login",
-            data={
+            "/api/auth/login",
+            json={
                 "username": test_user["username"],
-                "password": test_user["password"]
+                "password": test_user["password"],
             },
-            follow_redirects=False
         )
-        
+
         # DEK should be in cache
         dek = dek_cache.get(test_user["id"])
         assert dek is not None

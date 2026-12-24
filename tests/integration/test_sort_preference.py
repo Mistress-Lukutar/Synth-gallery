@@ -12,6 +12,15 @@ Verifies:
 - Sort preference retrieved correctly
 - Sort preference defaults to ``'uploaded'``'''
 
+def json_login(client, username: str, password: str) -> None:
+    """Log in through the JSON auth API (the legacy form route is gone)."""
+    response = client.post(
+        "/api/auth/login",
+        json={"username": username, "password": password},
+    )
+    assert response.status_code == 200, "JSON login should succeed"
+
+
 from fastapi.testclient import TestClient
 from app.config import CSRF_COOKIE_NAME
 
@@ -139,17 +148,9 @@ class TestSortPreferenceAPI:
         private_folder = folder_repo.create("PrivateSortFolder", second_user["id"])
         
         # Login as first user
-        client.get("/login")
+        client.get("/api/auth/me")
         csrf_token = client.cookies.get(CSRF_COOKIE_NAME, "")
-        client.post(
-            "/login",
-            data={
-                "username": test_user["username"],
-                "password": test_user["password"],
-                "csrf_token": csrf_token
-            },
-            follow_redirects=False
-        )
+        json_login(client, test_user["username"], test_user["password"])
         
         # Try to set preference on private folder
         response = client.put(

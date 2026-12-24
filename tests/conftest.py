@@ -250,24 +250,21 @@ def authenticated_client(client: TestClient, test_user: Dict) -> TestClient:
 
     Usage:
         def test_protected(authenticated_client):
-            response = authenticated_client.get("/")
+            response = authenticated_client.get("/api/folders")
             assert response.status_code == 200  # Not 302 redirect to login
     """
-    # First get login page to obtain CSRF token
-    client.get("/login")
-    csrf_token = client.cookies.get(CSRF_COOKIE_NAME, "")
+    # Seed the CSRF cookie, then log in through the JSON API.
+    client.get("/api/auth/me")
 
     response = client.post(
-        "/login",
-        data={
+        "/api/auth/login",
+        json={
             "username": test_user["username"],
             "password": test_user["password"],
-            "csrf_token": csrf_token
         },
-        follow_redirects=False
     )
 
-    assert response.status_code == 302, "Login should redirect to gallery"
+    assert response.status_code == 200, "Login should succeed"
     assert SESSION_COOKIE in response.cookies, "Session cookie should be set"
 
     return client
@@ -405,16 +402,7 @@ def encrypted_user(db_connection, client: TestClient) -> Dict[str, Any]:
     credentials["id"] = user_id
 
     # Login to trigger DEK generation
-    response = client.post(
-        "/login",
-        data={
-            "username": credentials["username"],
-            "password": credentials["password"]
-        },
-        follow_redirects=False
-    )
-
-    assert response.status_code == 302
+    json_login(client, credentials["username"], credentials["password"])
     return credentials
 
 
@@ -440,13 +428,13 @@ def login_as(client: TestClient, username: str, password: str):
     # Clear existing session
     client.cookies.clear()
 
-    # Login
+    # Login through the JSON API (the form route is gone with the legacy pages)
     response = client.post(
-        "/login",
-        data={"username": username, "password": password},
-        follow_redirects=False
+        "/api/auth/login",
+        json={"username": username, "password": password},
     )
-    assert response.status_code == 302
+    assert response.status_code == 200
+    assert SESSION_COOKIE in response.cookies
 
     try:
         yield client
@@ -456,6 +444,15 @@ def login_as(client: TestClient, username: str, password: str):
         client.get("/logout")
         if saved_session:
             client.cookies.set(SESSION_COOKIE, saved_session, path="/")
+
+
+def json_login(client: TestClient, username: str, password: str) -> None:
+    """Log in through the JSON auth API (the form route is gone)."""
+    response = client.post(
+        "/api/auth/login",
+        json={"username": username, "password": password},
+    )
+    assert response.status_code == 200, "JSON login should succeed"
 
 
 @contextmanager
