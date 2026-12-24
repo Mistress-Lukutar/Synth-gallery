@@ -8,6 +8,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { apiUrl } from '../../api/client'
 import type { ItemCardItem } from '../../api/types'
 import { useLightboxStore } from '../../stores/lightbox'
+import ItemDetailsPanel from './ItemDetailsPanel.vue'
 
 const emit = defineEmits<{ 'open-details': [] }>()
 
@@ -186,6 +187,8 @@ const mediaStyle = () => ({
         </div>
       </div>
     </div>
+
+    <ItemDetailsPanel />
   </div>
 </template>
 

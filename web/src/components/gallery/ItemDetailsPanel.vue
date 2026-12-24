@@ -1,0 +1,376 @@
+<script setup lang="ts">
+/**
+ * Unified item details panel — Vue port of the gallery-tags.js panel:
+ * title/description (EasyMDE in edit mode), tag chips with add/remove and
+ * PMI suggestions, metadata grid and detail rows.
+ */
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import EasyMDE from 'easymde'
+import 'easymde/dist/easymde.min.css'
+import { apiGet, apiSend } from '../../api/client'
+import {
+  addItemTag,
+  getItemTagSuggestions,
+  getItemTags,
+  removeItemTag,
+} from '../../api/endpoints/tags'
+import type { Tag } from '../../api/types'
+import { useLightboxStore } from '../../stores/lightbox'
+
+/** Rich item record from GET /api/items/{id}/metadata. */
+interface MetadataRecord {
+  id: string
+  title: string | null
+  description?: string | null
+  original_name: string | null
+  content_type: string | null
+  width?: number | null
+  height?: number | null
+  duration?: number | null
+  file_size?: number | null
+  uploaded_at: string | null
+  updated_at?: string | null
+  taken_at?: string | null
+  png_text_chunks?: Record<string, string> | null
+  [key: string]: unknown
+}
+
+const lightbox = useLightboxStore()
+
+const item = ref<MetadataRecord | null>(null)
+const tags = ref<Tag[]>([])
+const suggestions = ref<Tag[]>([])
+const pngChunks = ref<Record<string, string>>({})
+const editMode = ref(false)
+const draftTitle = ref('')
+const draftDescription = ref('')
+const tagQuery = ref('')
+const tagMatches = ref<Tag[]>([])
+const saving = ref(false)
+
+const descriptionTextarea = ref<HTMLTextAreaElement | null>(null)
+let editor: EasyMDE | null = null
+
+const currentId = computed(() => lightbox.current?.id ?? null)
+
+async function load(): Promise<void> {
+  const id = currentId.value
+  if (!id) return
+  const [details, tagData, sugg] = await Promise.all([
+    apiGet<MetadataRecord>(`/api/items/${id}/metadata`),
+    getItemTags(id),
+    getItemTagSuggestions(id),
+  ])
+  item.value = details
+  tags.value = tagData.tags ?? []
+  suggestions.value = sugg.tags ?? []
+  pngChunks.value = details.png_text_chunks ?? {}
+  draftTitle.value = details.title ?? ''
+  draftDescription.value = details.description ?? ''
+}
+
+watch(currentId, () => void load(), { immediate: true })
+watch(
+  () => lightbox.detailsOpen,
+  (open) => {
+    if (open) {
+      void load()
+    } else {
+      exitEditMode(false)
+    }
+  },
+)
+
+function enterEditMode(): void {
+  editMode.value = true
+  // EasyMDE mounts on the description textarea once rendered.
+  setTimeout(() => {
+    if (descriptionTextarea.value && !editor) {
+      editor = new EasyMDE({
+        element: descriptionTextarea.value,
+        initialValue: draftDescription.value,
+        spellChecker: false,
+        autoDownloadFontAwesome: false,
+        toolbar: ['bold', 'italic', 'link', 'preview'],
+      })
+    }
+  }, 0)
+}
+
+function exitEditMode(save: boolean): void {
+  if (editor) {
+    draftDescription.value = editor.value()
+    editor.toTextArea()
+    editor = null
+  }
+  if (save && currentId.value) void saveDetails()
+  editMode.value = false
+}
+
+async function saveDetails(): Promise<void> {
+  if (!currentId.value || saving.value) return
+  saving.value = true
+  try {
+    await apiSend(`/api/items/${currentId.value}/metadata`, 'PUT', {
+      title: draftTitle.value,
+      description: draftDescription.value,
+    })
+    await load()
+  } finally {
+    saving.value = false
+  }
+}
+
+async function addTagById(tagId: number): Promise<void> {
+  if (!currentId.value) return
+  await addItemTag(currentId.value, tagId)
+  await load()
+}
+
+async function removeTag(tagId: number): Promise<void> {
+  if (!currentId.value) return
+  await removeItemTag(currentId.value, tagId)
+  await load()
+}
+
+// Tag autocomplete: search the dictionary while typing.
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+watch(tagQuery, (query) => {
+  clearTimeout(searchTimer)
+  if (!query.trim()) {
+    tagMatches.value = []
+    return
+  }
+  searchTimer = setTimeout(async () => {
+    const { searchTags } = await import('../../api/endpoints/search')
+    const data = await searchTags(query.trim(), 10)
+    tagMatches.value = data.tags
+  }, 200)
+})
+
+async function pickTag(tag: Tag): Promise<void> {
+  tagQuery.value = ''
+  tagMatches.value = []
+  await addTagById(tag.id)
+}
+
+function formatBytes(bytes: number | null | undefined): string {
+  if (!bytes) return '-'
+  const units = ['B', 'KB', 'MB', 'GB']
+  let value = bytes
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`
+}
+
+function formatDate(value: string | null | undefined): string {
+  if (!value) return '-'
+  const date = new Date(value.replace(' ', 'T'))
+  return Number.isNaN(date.getTime()) ? '-' : date.toLocaleString()
+}
+
+function tagColor(tag: Tag): string {
+  return (tag.category_color as string | undefined) || '#6b7280'
+}
+
+onBeforeUnmount(() => {
+  if (editor) editor.toTextArea()
+})
+</script>
+
+<template>
+  <div v-if="lightbox.detailsOpen && item" id="item-details-panel" class="item-details-panel">
+    <div class="item-details-header">
+      <h3>Details</h3>
+      <button
+        type="button"
+        class="edit-mode-toggle"
+        :title="editMode ? 'Save' : 'Edit'"
+        @click="editMode ? exitEditMode(true) : enterEditMode()"
+      >
+        <svg
+          v-if="!editMode"
+          viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"
+        >
+          <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+        </svg>
+        <svg
+          v-else
+          viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"
+        >
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+      </button>
+      <button class="btn-close item-details-close" type="button" @click="lightbox.detailsOpen = false">
+        &times;
+      </button>
+    </div>
+
+    <div class="item-details-body">
+      <div class="metadata-section">
+        <div class="metadata-editable">
+          <div class="field-group">
+            <label for="item-title">Title</label>
+            <input
+              id="item-title"
+              v-model="draftTitle"
+              type="text"
+              placeholder="Add a title..."
+              :disabled="!editMode"
+              @change="editMode && saveDetails()"
+            />
+          </div>
+
+          <div class="field-group">
+            <label>Description</label>
+            <div class="description-editor-wrapper">
+              <textarea
+                v-show="editMode"
+                ref="descriptionTextarea"
+                placeholder="Add a description..."
+              ></textarea>
+              <div
+                v-if="!editMode && draftDescription"
+                class="markdown-preview"
+                v-text="draftDescription"
+              ></div>
+              <div v-else-if="!editMode" class="markdown-preview hidden"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tags-section-panel">
+        <div class="field-group">
+          <label>Tags</label>
+          <div class="current-tags-section">
+            <div id="current-tags-container" class="selected-tags-container">
+              <span v-if="!tags.length" class="no-tags-hint">No tags selected</span>
+              <span
+                v-for="tag in tags"
+                :key="tag.id"
+                class="tag-chip"
+                :style="{ '--tag-color': tagColor(tag) }"
+              >
+                {{ tag.name }}
+                <button type="button" class="tag-chip-remove" @click="removeTag(tag.id)">
+                  &times;
+                </button>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="tag-search-container">
+          <input
+            v-model="tagQuery"
+            type="text"
+            class="tag-add-input"
+            placeholder="Add tags..."
+          />
+          <div v-if="tagMatches.length" class="suggestions">
+            <div
+              v-for="tag in tagMatches"
+              :key="tag.id"
+              class="suggestion-item"
+              :style="{ '--tag-color': tagColor(tag) }"
+              @click="pickTag(tag)"
+            >
+              <span class="tag-dot" :style="{ backgroundColor: tagColor(tag) }"></span>
+              <span>{{ tag.name }}</span>
+              <span class="tag-count">{{ tag.count || tag.usage_count || 0 }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="suggestions.length" id="related-tags-container" class="related-tags-container">
+          <span
+            v-for="tag in suggestions.slice(0, 8)"
+            :key="tag.id"
+            class="tag-chip tag-chip-implied"
+            :style="{ '--tag-color': tagColor(tag) }"
+            title="Suggested tag"
+            @click="addTagById(tag.id)"
+          >
+            {{ tag.name }}
+          </span>
+        </div>
+      </div>
+
+      <div class="png-text-section">
+        <div class="field-group">
+          <label>Metadata</label>
+          <div class="png-text-grid">
+            <div v-for="(value, key) in pngChunks" :key="key" class="png-text-entry">
+              <span class="png-text-key">{{ key }}</span>
+              <span class="png-text-value">{{ value }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="detail-row">
+          <span class="detail-label">Filename</span>
+          <span class="detail-value">{{ item.original_name || '-' }}</span>
+        </div>
+        <div class="detail-row">
+          <span class="detail-label">Type</span>
+          <span class="detail-value">{{ item.content_type || '-' }}</span>
+        </div>
+        <div class="detail-row">
+          <span class="detail-label">Size</span>
+          <span class="detail-value">{{ formatBytes(item.file_size) }}</span>
+        </div>
+        <div v-if="item.width && item.height" class="detail-row">
+          <span class="detail-label">Dimensions</span>
+          <span class="detail-value">{{ item.width }} × {{ item.height }}</span>
+        </div>
+        <!-- (dimensions/size rows read the rich metadata record above) -->
+        <div v-if="item.duration" class="detail-row">
+          <span class="detail-label">Duration</span>
+          <span class="detail-value">{{ Math.round(item.duration) }}s</span>
+        </div>
+        <div class="detail-row">
+          <span class="detail-label">Uploaded</span>
+          <span class="detail-value">{{ formatDate(item.uploaded_at) }}</span>
+        </div>
+        <div class="detail-row">
+          <span class="detail-label">Modified</span>
+          <span class="detail-value">{{ formatDate(item.updated_at) }}</span>
+        </div>
+        <div class="detail-row">
+          <span class="detail-label">Date Taken</span>
+          <span class="detail-value">{{ formatDate(item.taken_at) }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.tag-add-input {
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+.tag-add-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.tag-chip-remove {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 0 0 0.25rem;
+  font-size: 1em;
+}
+</style>
