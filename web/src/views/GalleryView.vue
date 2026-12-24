@@ -12,9 +12,11 @@ import { searchItems, searchTags } from '../api/endpoints/search'
 import type { GalleryCard, ItemCardItem, Tag } from '../api/types'
 import { sortCardsByDate } from '../composables/useMasonry'
 import { applySuggestionToInput, parseSearchQuery } from '../lib/searchQuery'
+import DownloadModal from '../components/gallery/DownloadModal.vue'
 import FolderHeader from '../components/gallery/FolderHeader.vue'
 import Lightbox from '../components/gallery/Lightbox.vue'
 import MasonryGrid from '../components/gallery/MasonryGrid.vue'
+import UploadModal from '../components/gallery/UploadModal.vue'
 import AppSidebar from '../components/layout/AppSidebar.vue'
 import { useFoldersStore } from '../stores/folders'
 import { useGalleryStore } from '../stores/gallery'
@@ -37,6 +39,8 @@ const headerTitle = computed(() =>
 )
 
 const suggestions = ref<Tag[]>([])
+const uploadOpen = ref(false)
+const downloadOpen = ref(false)
 let suggestTimer: ReturnType<typeof setTimeout> | undefined
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -173,6 +177,14 @@ watch(
   },
 )
 
+async function onUploaded(): Promise<void> {
+  uploadOpen.value = false
+  if (gallery.folderId) {
+    await gallery.loadContent(gallery.folderId)
+    void folders.load()
+  }
+}
+
 async function deleteSelected(): Promise<void> {
   const ids = [...gallery.selectedItems]
   if (!ids.length) return
@@ -202,13 +214,13 @@ async function deleteSelected(): Promise<void> {
           :suggestions="suggestions"
           @toggle-sidebar="ui.toggleSidebar()"
           @sort-change="(mode) => gallery.folderId != null && gallery.applySort(gallery.folderId, mode)"
-          @upload="() => undefined"
+          @upload="uploadOpen = true"
           @share="() => undefined"
           @edit-folder="() => undefined"
           @create-album="() => undefined"
           @select-all="gallery.selectAllCards(displayedCards)"
           @deselect-all="gallery.clearSelection()"
-          @download-selected="() => undefined"
+          @download-selected="downloadOpen = true"
           @move-selected="() => undefined"
           @copy-selected="() => undefined"
           @bulk-tags="() => undefined"
@@ -263,6 +275,15 @@ async function deleteSelected(): Promise<void> {
   ></div>
 
   <Lightbox @open-details="lightbox.detailsOpen = true" />
+
+  <UploadModal
+    :open="uploadOpen"
+    :folder-id="gallery.folderId"
+    @close="uploadOpen = false"
+    @uploaded="onUploaded"
+  />
+
+  <DownloadModal :open="downloadOpen" @close="downloadOpen = false" />
 </template>
 
 <style scoped>
