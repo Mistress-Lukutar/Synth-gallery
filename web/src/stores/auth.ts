@@ -1,19 +1,23 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
-import { apiGet } from '../api/client'
-import type { AuthUser } from '../api/types'
+import { computed, ref } from 'vue'
+import { authMe, jsonLogin, jsonLogout, type AuthMeResponse } from '../api/endpoints/auth'
 
 /**
  * Session state: who is logged in and whether the server has the DEK.
- * `restoring` gates the splash so hard reloads never flash the wrong view.
+ * `restoring` gates the splash so hard reloads never flash the wrong view;
+ * the router guard awaits `ensureRestored()` before deciding navigation.
  */
 export const useAuthStore = defineStore('auth', () => {
-  const user = ref<AuthUser | null>(null)
+  const user = ref<AuthMeResponse | null>(null)
   const restoring = ref(true)
+  let restorePromise: Promise<void> | null = null
+
+  const dekReady = computed(() => user.value?.dek_ready ?? false)
+  const needsPassword = computed(() => user.value?.needs_password ?? false)
 
   async function restore(): Promise<void> {
     try {
-      user.value = await apiGet<AuthUser>('/api/auth/me')
+      user.value = await authMe()
     } catch {
       user.value = null
     } finally {
@@ -21,9 +25,29 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  function setUser(next: AuthUser | null): void {
-    user.value = next
+  /** Idempotent restore — safe to await from router guards. */
+  function ensureRestored(): Promise<void> {
+    if (!restorePromise) restorePromise = restore()
+    return restorePromise
   }
 
-  return { user, restoring, restore, setUser }
+  async function login(username: string, password: string, next: string): Promise<string> {
+    const { redirect } = await jsonLogin({ username, password, next })
+    try {
+      user.value = await authMe()
+    } catch {
+      user.value = null
+    }
+    return redirect
+  }
+
+  async function logout(): Promise<void> {
+    try {
+      await jsonLogout()
+    } finally {
+      user.value = null
+    }
+  }
+
+  return { user, restoring, dekReady, needsPassword, restore, ensureRestored, login, logout }
 })

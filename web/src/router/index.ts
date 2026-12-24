@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
 
 // The backend injects window.__SYNTH_BASE_URL__ (e.g. "/synth/") when running
 // under a subpath; dev uses the document root.
@@ -31,6 +32,27 @@ const router = createRouter({
       component: () => import('../views/AdminMaintenanceView.vue'),
     },
   ],
+})
+
+const PUBLIC_ROUTES = new Set(['login', 'reset-password'])
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  await auth.ensureRestored()
+
+  // Already signed in with a ready DEK: the login page redirects home
+  // (mirrors the legacy GET /login behavior).
+  if (to.name === 'login' && auth.user && !auth.needsPassword) {
+    return { path: '/' }
+  }
+  if (PUBLIC_ROUTES.has(String(to.name))) return true
+  if (!auth.user || auth.needsPassword) {
+    return { name: 'login', query: { next: to.fullPath } }
+  }
+  if (to.path.startsWith('/admin') && !auth.user.is_admin) {
+    return { path: '/' }
+  }
+  return true
 })
 
 export default router

@@ -2,8 +2,8 @@
 File:   config.py
 Brief:  Application configuration and constants.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2026-12-24
+Version: v2.1.1
 '''
 
 import os
@@ -102,6 +102,10 @@ PUBLIC_PATHS = {
     "/static",
     "/favicon.ico",
     "/api/auth/recover",
+    "/api/auth/login",
+    "/api/auth/logout",
+    "/api/auth/reset-status",
+    "/api/auth/reset-password",
     "/reset-password"
 }
 

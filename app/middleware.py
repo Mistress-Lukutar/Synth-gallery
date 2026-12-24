@@ -2,8 +2,8 @@
 File:   middleware.py
 Brief:  Application middleware.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2026-12-24
+Version: v2.1.1
 '''
 import hashlib
 import secrets
@@ -212,8 +212,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if authenticated:
             return await call_next(request)
 
-        # No valid session - redirect to login with next parameter
-        if request.method == "GET":
+        # No valid session - redirect to login with next parameter.
+        # API GETs get a 401 JSON instead: HTML redirects are useless to the
+        # SPA fetch layer (and would be followed into the login page).
+        if request.method == "GET" and not check_path.startswith("/api/"):
             next_url = request.url.path
             if request.url.query:
                 next_url += f"?{request.url.query}"

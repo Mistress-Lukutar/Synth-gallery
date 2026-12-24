@@ -2,8 +2,8 @@
 File:   test_tag_search.py
 Brief:  Tag search endpoint regression tests.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2026-12-24
+Version: v2.1.1
 
 Tag search endpoint regression tests.
 
@@ -39,17 +39,12 @@ def sample_tags(db_connection) -> list[int]:
     return ids
 
 
-def _redirected_to_login(resp) -> bool:
-    """The TestClient follows redirects: an unauthenticated GET lands on
-    the login page instead of returning a 4xx."""
-    return bool(resp.history) and resp.url.path.endswith("/login")
-
-
 class TestTagSearchEndpoint:
 
     def test_search_requires_auth(self, client: TestClient, sample_tags):
+        # Unauthenticated API GETs answer 401 JSON (no HTML redirect chain).
         resp = client.get("/api/tags/search", params={"q": "fox"})
-        assert _redirected_to_login(resp)
+        assert resp.status_code == 401
 
     def test_search_returns_matches(self, authenticated_client: TestClient, sample_tags):
         resp = authenticated_client.get("/api/tags/search", params={"q": "fox"})
@@ -74,7 +69,7 @@ class TestTagListEndpoint:
 
     def test_list_requires_auth(self, client: TestClient, sample_tags):
         resp = client.get("/api/tags", params={"q": "fox"})
-        assert _redirected_to_login(resp)
+        assert resp.status_code == 401
 
     def test_list_filters_by_query(self, authenticated_client: TestClient, sample_tags):
         resp = authenticated_client.get("/api/tags", params={"q": "fox"})

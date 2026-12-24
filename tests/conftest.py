@@ -2,8 +2,8 @@
 File:   conftest.py
 Brief:  Pytest configuration and shared fixtures.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2026-12-24
+Version: v2.1.1
 
 This module provides isolated test environments:
 - Temporary database (SQLite)
@@ -430,7 +430,13 @@ def login_as(client: TestClient, username: str, password: str):
         with login_as(client, "other", "pass"):
             response = client.get("/api/folders/tree")
             # acting as 'other' user
+
+    The original session cookie (if any) is restored on exit, so requests
+    after the block act as the previous user again.
     """
+    # Preserve the existing session so it can be restored afterwards
+    saved_session = client.cookies.get(SESSION_COOKIE)
+
     # Clear existing session
     client.cookies.clear()
 
@@ -445,8 +451,11 @@ def login_as(client: TestClient, username: str, password: str):
     try:
         yield client
     finally:
-        # Cleanup: logout
+        # Cleanup: logout the temporary user, then restore the original
+        # session cookie (the server-side session was never touched).
         client.get("/logout")
+        if saved_session:
+            client.cookies.set(SESSION_COOKIE, saved_session, path="/")
 
 
 @contextmanager

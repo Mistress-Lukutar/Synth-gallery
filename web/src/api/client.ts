@@ -62,13 +62,31 @@ export interface RequestOptions {
   signal?: AbortSignal
 }
 
+/**
+ * Make sure the CSRF cookie exists before a mutation: the first anonymous
+ * response (e.g. a 401 from /api/auth/me) sets it. Returns the token ('' if
+ * the server never set one).
+ */
+async function ensureCsrfToken(): Promise<string> {
+  let token = getCsrfToken()
+  if (!token) {
+    try {
+      await fetch(apiUrl('/api/auth/me'), { credentials: 'include' })
+    } catch {
+      // Ignore — the real request below surfaces any genuine error.
+    }
+    token = getCsrfToken()
+  }
+  return token
+}
+
 /** Core request: JSON in/out, CSRF on mutations, typed errors. */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase()
   const headers: Record<string, string> = { ...options.headers }
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
   if (MUTATION_METHODS.has(method)) {
-    const csrf = getCsrfToken()
+    const csrf = await ensureCsrfToken()
     if (csrf) headers['X-CSRF-Token'] = csrf
   }
 
@@ -113,17 +131,17 @@ export function apiSend<T>(
  * Upload FormData with XHR progress reporting and abort support; resolves
  * with a fetch-like `Response` so callers keep one error-handling shape.
  */
-export function uploadWithProgress(
+export async function uploadWithProgress(
   path: string,
   formData: FormData,
   onProgress?: (loadedBytes: number, totalBytes: number) => void,
   signal?: AbortSignal,
 ): Promise<Response> {
+  const csrf = await ensureCsrfToken()
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', apiUrl(path))
     xhr.withCredentials = true
-    const csrf = getCsrfToken()
     if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf)
 
     xhr.upload.onprogress = (event) => {

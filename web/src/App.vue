@@ -1,14 +1,9 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
 import { useAuthStore } from './stores/auth'
 
+// The session restore is driven by the router guard; `restoring` holds the
+// splash so a hard reload never flashes the wrong view.
 const auth = useAuthStore()
-
-// Splash guard: hold the app until the session restore resolves so a hard
-// reload never flashes the wrong view (login flash / gallery flash).
-onMounted(() => {
-  void auth.restore()
-})
 </script>
 
 <template>
