@@ -536,22 +536,22 @@ class ItemService:
                     orig_width, orig_height = dims
                 try:
                     taken_at = extract_taken_date(plain_path)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning('taken_at extraction failed for %s: %s', item_id, exc)
                 try:
                     # Metadata extraction must never fail an upload;
                     # corrupt/unparseable blocks just yield nothing.
                     png_text_chunks = (
                         extract_image_text_chunks(content_bytes) or None
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning('text chunk extraction failed for %s: %s', item_id, exc)
                 try:
                     thumb_bytes, thumb_w, thumb_h = create_thumbnail_bytes(
                         content_bytes
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning('thumbnail generation failed for %s: %s', item_id, exc)
                 # Hand off content_bytes to the optional JXL transcode path.
                 # _maybe_transcode_to_jxl_file expects a path; we have one.
             elif media_type == 'video':
