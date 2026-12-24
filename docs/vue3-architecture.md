@@ -185,9 +185,11 @@ Component-specific additions live in `<style scoped>` blocks. Vendor CSS
 
 ## 7. Progress (feat/vue3-rewrite)
 
-Done: scheme (stage 0), scaffold (1), JSON auth + login/reset views (2),
+Done: scheme (0), scaffold (1), JSON auth + login/reset views (2),
 gallery shell — sidebar/tree/header/masonry/search/selection (3a/3b),
-lightbox media view (4a), item details panel + tag editing (4b).
+lightbox media view (4a), item details panel + tag editing (4b),
+upload + download modals (5, partial: no JXL sliders, no cancel-cleanup).
+Regression checklist for manual testing: `.agents/regression-checklist.md`.
 Live-verified in a browser against a temp instance (login, folder tree,
 grid, search, selection, lightbox zoom/nav, details edit/save, tag add).
 
