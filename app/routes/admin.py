@@ -2,8 +2,8 @@
 File:   admin.py
 Brief:  Admin routes - backup management and admin-only features.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2026-12-24
+Version: v2.1.1
 '''
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import FileResponse, RedirectResponse
@@ -101,7 +101,8 @@ def list_full_backups_endpoint(request: Request):
 
     return {
         "backups": FullBackupService.list_full_backups(),
-        "scheduler": backup_scheduler.status
+        "scheduler": backup_scheduler.status,
+        "backup_path": str(BACKUP_PATH),
     }
 
 
@@ -209,6 +210,21 @@ def users_page(request: Request):
 
 
 # === User Management API ===
+
+@router.get("/api/admin/users")
+def list_users_endpoint(request: Request):
+    """JSON user list for the SPA admin users view."""
+    require_admin(request)
+
+    db = create_connection()
+    try:
+        user_repo = UserRepository(db)
+        users = user_repo.list_all()
+    finally:
+        db.close()
+
+    return {"users": users}
+
 
 class CreateUserRequest(BaseModel):
     username: str

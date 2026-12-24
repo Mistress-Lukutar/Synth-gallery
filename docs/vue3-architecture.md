@@ -194,13 +194,17 @@ create-album modal; note reader with markdown/KaTeX/hljs, EasyMDE editor,
 cover picker; SynthMD ported to `lib/markdown.ts` + vitest),
 tags view (7: category list + search + load-more, detail panel with
 markdown description/EasyMDE/wiki-links/implications/related, admin modals
-for categories/new-tag/remap, toast stack ported to ui store + ToastStack).
+for categories/new-tag/remap, toast stack ported to ui store + ToastStack),
+settings + admin (8: SettingsView with account/profile/password/recovery/
+WebAuthn + AI providers/models/memory/agents sections; admin users/backups/
+maintenance views; backend gained GET /api/admin/users and backup_path in
+the backups list response).
 Regression checklist for manual testing: `.agents/regression-checklist.md`.
 Live-verified in a browser against a temp instance (login, folder tree,
 grid, search, selection, lightbox zoom/nav, details edit/save, tag add,
 album open/nav/editor/cover/add, note render/edit/save/cover).
 
-Next: stage 8 (settings + admin), 9 (AI chat),
+Next: stage 9 (AI chat),
 10 (FastAPI serves the built SPA, legacy purge, Alembic squash, AGENTS.md).
 Dev loop: `uvicorn app.main:app --port 8008` + `cd web && npm run dev`
 (proxy target overridable via `SYNTH_API_TARGET`). Note: folder/album/item
