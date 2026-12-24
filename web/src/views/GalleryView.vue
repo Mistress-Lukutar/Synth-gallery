@@ -9,19 +9,23 @@ import { useRoute, useRouter } from 'vue-router'
 import { apiSend } from '../api/client'
 import { getInitialFolder } from '../api/endpoints/folders'
 import { searchItems, searchTags } from '../api/endpoints/search'
-import type { GalleryCard, Tag } from '../api/types'
+import type { GalleryCard, ItemCardItem, Tag } from '../api/types'
+import { sortCardsByDate } from '../composables/useMasonry'
 import { applySuggestionToInput, parseSearchQuery } from '../lib/searchQuery'
 import FolderHeader from '../components/gallery/FolderHeader.vue'
+import Lightbox from '../components/gallery/Lightbox.vue'
 import MasonryGrid from '../components/gallery/MasonryGrid.vue'
 import AppSidebar from '../components/layout/AppSidebar.vue'
 import { useFoldersStore } from '../stores/folders'
 import { useGalleryStore } from '../stores/gallery'
+import { useLightboxStore } from '../stores/lightbox'
 import { useUiStore } from '../stores/ui'
 
 const route = useRoute()
 const router = useRouter()
 const folders = useFoldersStore()
 const gallery = useGalleryStore()
+const lightbox = useLightboxStore()
 const ui = useUiStore()
 
 const folder = computed(() => gallery.content?.folder ?? null)
@@ -133,15 +137,41 @@ onMounted(() => {
   if (typeof q === 'string' && q) gallery.searchQuery = q
 })
 
+/** Lightbox navigation order: media items (notes/albums arrive later). */
+const mediaNavOrder = computed(() =>
+  sortCardsByDate(
+    displayedCards.value.filter(
+      (c) => c.type === 'item' && (c as ItemCardItem).item_type !== 'note',
+    ),
+    gallery.sortMode,
+  ),
+)
+
+function isMediaCard(card: GalleryCard): boolean {
+  return card.type === 'item' && (card as ItemCardItem).item_type === 'media'
+}
+
 function onOpenItem(card: GalleryCard): void {
   // While anything is selected, clicks toggle selection instead of opening.
   if (gallery.hasSelection) {
     gallery.toggleCardSelection(card)
     return
   }
-  // Lightbox arrives in stage 4.
-  void card
+  if (isMediaCard(card)) {
+    lightbox.openWith(card, mediaNavOrder.value)
+  }
+  // Albums → stage 6, notes → stage 6.
 }
+
+// Deep link: /?folder_id=X&photo_id=Y opens the lightbox after content load.
+watch(
+  () => [route.query.photo_id, gallery.content] as const,
+  ([photoId, content]) => {
+    if (typeof photoId !== 'string' || !photoId || !content) return
+    const card = content.items.find((c) => c.type === 'item' && c.id === photoId)
+    if (card && isMediaCard(card)) lightbox.openWith(card, mediaNavOrder.value)
+  },
+)
 
 async function deleteSelected(): Promise<void> {
   const ids = [...gallery.selectedItems]
@@ -231,6 +261,8 @@ async function deleteSelected(): Promise<void> {
     :class="ui.sidebarOpen ? 'visible' : 'hidden'"
     @click="ui.closeSidebar()"
   ></div>
+
+  <Lightbox @open-details="lightbox.detailsOpen = true" />
 </template>
 
 <style scoped>
