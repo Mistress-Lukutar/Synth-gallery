@@ -39,7 +39,13 @@ const sharedFolders = computed(() =>
       </a>
     </div>
 
-    <button class="sidebar-ai-btn" type="button" title="AI Chat" @click="emit('toggle-ai')">
+    <button
+      class="sidebar-ai-btn"
+      :class="{ active: ui.aiPanelOpen }"
+      type="button"
+      title="AI Chat"
+      @click="emit('toggle-ai')"
+    >
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
         <path d="M12 3l1.9 5.7a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-2a2 2 0 0 0 1.3-1.3z" />
         <path d="M19 3v4" />

@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import AiChatPanel from './components/ai-chat/AiChatPanel.vue'
 import ToastStack from './components/common/ToastStack.vue'
 import { useAuthStore } from './stores/auth'
+import { useUiStore } from './stores/ui'
 
 // The session restore is driven by the router guard; `restoring` holds the
 // splash so a hard reload never flashes the wrong view.
 const auth = useAuthStore()
+const ui = useUiStore()
 </script>
 
 <template>
@@ -12,6 +15,9 @@ const auth = useAuthStore()
     <span class="app-splash-spinner"></span>
   </div>
   <router-view v-else />
+  <!-- The panel lives above the views: closing a turn keeps streaming in
+       the background while the gallery (or settings) is on screen. -->
+  <AiChatPanel v-if="!auth.restoring && ui.aiPanelOpen" />
   <ToastStack />
 </template>
 

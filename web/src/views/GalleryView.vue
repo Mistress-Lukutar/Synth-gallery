@@ -21,6 +21,7 @@ import MasonryGrid from '../components/gallery/MasonryGrid.vue'
 import UploadModal from '../components/gallery/UploadModal.vue'
 import TagsView from '../components/tags/TagsView.vue'
 import AppSidebar from '../components/layout/AppSidebar.vue'
+import { useAiChatStore } from '../stores/aiChat'
 import { useFoldersStore } from '../stores/folders'
 import { useGalleryStore } from '../stores/gallery'
 import { useLightboxStore } from '../stores/lightbox'
@@ -32,6 +33,7 @@ const folders = useFoldersStore()
 const gallery = useGalleryStore()
 const lightbox = useLightboxStore()
 const ui = useUiStore()
+const aiChat = useAiChatStore()
 
 const folder = computed(() => gallery.content?.folder ?? null)
 const subfolders = computed(() => gallery.content?.subfolders ?? [])
@@ -254,6 +256,12 @@ async function refreshFolder(): Promise<void> {
   }
 }
 
+/** "Ask AI" on the selection: attach it and open the chat panel. */
+function onAskAi(): void {
+  aiChat.attachSelection()
+  if (!ui.aiPanelOpen) ui.toggleAiPanel()
+}
+
 async function deleteSelected(): Promise<void> {
   const ids = [...gallery.selectedItems]
   if (!ids.length) return
@@ -293,7 +301,7 @@ async function deleteSelected(): Promise<void> {
           @move-selected="() => undefined"
           @copy-selected="() => undefined"
           @bulk-tags="() => undefined"
-          @ask-ai="() => undefined"
+          @ask-ai="onAskAi"
           @delete-selected="deleteSelected"
           @pick-suggestion="onSuggestPick"
           @clear-suggestions="suggestions = []"
