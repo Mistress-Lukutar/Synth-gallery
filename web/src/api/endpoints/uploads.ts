@@ -27,11 +27,18 @@ async function parseUpload(response: Response): Promise<UploadResult[]> {
   return [data as UploadResult]
 }
 
-function jxlFields(form: FormData): void {
-  // JXL options stay at server defaults until the config flag is exposed.
-  form.set('jxl_lossless', 'false')
-  form.set('jxl_quality', '95')
-  form.set('jxl_effort', '7')
+export interface JxlUploadOptions {
+  lossless?: boolean
+  quality?: number
+  effort?: number
+}
+
+function jxlFields(form: FormData, options: JxlUploadOptions = {}): void {
+  // Quality 100 means lossless (legacy upload-modal semantics).
+  const lossless = options.lossless ?? (options.quality === 100)
+  form.set('jxl_lossless', String(lossless))
+  form.set('jxl_quality', String(options.quality ?? 95))
+  form.set('jxl_effort', String(options.effort ?? 7))
 }
 
 export async function uploadFiles(
@@ -39,13 +46,14 @@ export async function uploadFiles(
   files: File[],
   onProgress: ProgressFn,
   signal?: AbortSignal,
+  jxl: JxlUploadOptions = {},
 ): Promise<UploadResult[]> {
   const results: UploadResult[] = []
   for (const file of files) {
     const form = new FormData()
     form.set('file', file)
     form.set('folder_id', folderId)
-    jxlFields(form)
+    jxlFields(form, jxl)
     const response = await uploadWithProgress('/api/uploads', form, onProgress, signal)
     results.push(...(await parseUpload(response)))
   }
@@ -58,12 +66,13 @@ export async function uploadAlbum(
   files: File[],
   onProgress: ProgressFn,
   signal?: AbortSignal,
+  jxl: JxlUploadOptions = {},
 ): Promise<unknown> {
   const form = new FormData()
   for (const file of files) form.append('files', file)
   form.set('folder_id', folderId)
   form.set('album_name', albumName)
-  jxlFields(form)
+  jxlFields(form, jxl)
   const response = await uploadWithProgress('/upload-album', form, onProgress, signal)
   return parseUpload(response)
 }
@@ -74,12 +83,13 @@ export async function uploadBulk(
   paths: string[],
   onProgress: ProgressFn,
   signal?: AbortSignal,
+  jxl: JxlUploadOptions = {},
 ): Promise<UploadResult[]> {
   const form = new FormData()
   for (const file of files) form.append('files', file)
   form.set('paths', JSON.stringify(paths))
   form.set('folder_id', folderId)
-  jxlFields(form)
+  jxlFields(form, jxl)
   const response = await uploadWithProgress('/upload-bulk', form, onProgress, signal)
   return parseUpload(response)
 }

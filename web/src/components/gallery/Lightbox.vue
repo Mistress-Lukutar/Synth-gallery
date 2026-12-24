@@ -18,6 +18,7 @@ const emit = defineEmits<{
   'open-details': []
   'album-changed': []
   'note-changed': []
+  'download-item': [itemId: string]
   navigate: [target: { folderId: string | null; photoId: string | null; fragment: string | null }]
 }>()
 
@@ -61,6 +62,10 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') closeLightbox()
   else if (!lightbox.isNote && event.key === 'ArrowLeft') lightbox.step(-1)
   else if (!lightbox.isNote && event.key === 'ArrowRight') lightbox.step(1)
+  else if (event.key === 'D' && event.shiftKey && item.value && !lightbox.isNote) {
+    // Legacy Shift+D: download dialog for the item on screen.
+    emit('download-item', item.value.id)
+  }
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown))

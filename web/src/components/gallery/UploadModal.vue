@@ -9,6 +9,12 @@ import { uploadAlbum, uploadBulk, uploadFiles } from '../../api/endpoints/upload
 const props = defineProps<{ open: boolean; folderId: string | null }>()
 const emit = defineEmits<{ close: []; uploaded: [] }>()
 
+// JXL sliders only render when the server transcodes uploads (legacy flag).
+const useJxl = window.__SYNTH_USE_JXL__ === true
+const jxlQuality = ref(95)
+const jxlEffort = ref(7)
+const qualityLabel = computed(() => (jxlQuality.value === 100 ? 'Lossless' : String(jxlQuality.value)))
+
 const files = ref<File[]>([])
 const folderPaths = ref<string[]>([])
 const asAlbum = ref(false)
@@ -71,6 +77,7 @@ async function submit(): Promise<void> {
     progressText.value = `Uploading... ${progress.value}%`
   }
   try {
+    const jxl = { quality: jxlQuality.value, effort: jxlEffort.value }
     if (asAlbum.value) {
       await uploadAlbum(
         props.folderId,
@@ -78,11 +85,19 @@ async function submit(): Promise<void> {
         files.value,
         onProgress,
         abortController.signal,
+        jxl,
       )
     } else if (folderPaths.value.length) {
-      await uploadBulk(props.folderId, files.value, folderPaths.value, onProgress, abortController.signal)
+      await uploadBulk(
+        props.folderId,
+        files.value,
+        folderPaths.value,
+        onProgress,
+        abortController.signal,
+        jxl,
+      )
     } else {
-      await uploadFiles(props.folderId, files.value, onProgress, abortController.signal)
+      await uploadFiles(props.folderId, files.value, onProgress, abortController.signal, jxl)
     }
     progress.value = 100
     emit('uploaded')
@@ -178,6 +193,38 @@ function onFolderPick(event: Event): void {
             <span class="checkmark"></span>
             Upload as album
           </label>
+        </div>
+
+        <div v-if="useJxl" class="upload-option upload-jxl-option" id="upload-jxl-option">
+          <div class="upload-jxl-field">
+            <label for="upload-jxl-quality">
+              Quality <span id="upload-jxl-quality-value">{{ qualityLabel }}</span>
+            </label>
+            <input
+              id="upload-jxl-quality"
+              v-model.number="jxlQuality"
+              class="range-input"
+              type="range"
+              min="1"
+              max="100"
+            />
+            <div class="upload-jxl-scale" aria-hidden="true">
+              <span>min size</span><span>balanced</span><span>lossless</span>
+            </div>
+          </div>
+          <div class="upload-jxl-field">
+            <label for="upload-jxl-effort">
+              Effort <span id="upload-jxl-effort-value">{{ jxlEffort }}</span>
+            </label>
+            <input
+              id="upload-jxl-effort"
+              v-model.number="jxlEffort"
+              class="range-input"
+              type="range"
+              min="1"
+              max="9"
+            />
+          </div>
         </div>
         <div v-if="asAlbum" class="form-group">
           <label for="album-name-input">Album name:</label>

@@ -6,11 +6,13 @@ Date:   2026-10-27
 Version: v2.1.0
 '''
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import BASE_DIR, ROOT_PATH
+from .config import BASE_DIR, ROOT_PATH, USE_JXL
 from .database import init_db, cleanup_expired_sessions
 from .middleware import AuthMiddleware, CSRFMiddleware, BasePathMiddleware, SecurityHeadersMiddleware, RateLimitMiddleware
 from .infrastructure.services.backup import backup_scheduler
@@ -68,3 +70,38 @@ app.include_router(admin_tags_router)
 app.include_router(ai_provider_settings_router)
 app.include_router(ai_chat_router)
 app.include_router(ai_agents_router)
+
+# =============================================================================
+# SPA serving (Vue build in app/static/dist)
+# =============================================================================
+
+DIST_DIR = BASE_DIR / "app" / "static" / "dist"
+# API/data prefixes never fall through to the SPA shell.
+SPA_EXCLUDED_PREFIXES = ("api/", "files/", "upload-bulk", "upload-album", "static/")
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+async def spa_fallback(full_path: str) -> HTMLResponse:
+    """Serve the SPA shell for client-side routes.
+
+    Asset URLs in the built index.html are relative ('./assets/...'); they are
+    rewritten to the absolute static mount so deep links keep working, and the
+    runtime base path is injected for the router/API client.
+    """
+    if full_path.startswith(SPA_EXCLUDED_PREFIXES):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    index_file = DIST_DIR / "index.html"
+    if not index_file.is_file():
+        # No Vue build present: legacy page routes (registered above) still serve.
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    base = (ROOT_PATH + "/") if ROOT_PATH else "/"
+    html = index_file.read_text(encoding="utf-8")
+    html = html.replace('"./assets/', f'"{base}static/dist/assets/')
+    html = html.replace(
+        "</head>",
+        f'<script>window.__SYNTH_BASE_URL__ = "{base}";'
+        f"window.__SYNTH_USE_JXL__ = {str(USE_JXL).lower()};</script></head>",
+    )
+    return HTMLResponse(html)

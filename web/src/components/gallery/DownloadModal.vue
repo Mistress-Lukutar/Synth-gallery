@@ -7,7 +7,7 @@ import { computed, ref } from 'vue'
 import { batchDownload, type DownloadOptions } from '../../api/endpoints/uploads'
 import { useGalleryStore } from '../../stores/gallery'
 
-defineProps<{ open: boolean }>()
+const props = defineProps<{ open: boolean; singleItemId?: string | null }>()
 const emit = defineEmits<{ close: []; downloaded: [] }>()
 
 const gallery = useGalleryStore()
@@ -17,8 +17,11 @@ const embedMetadata = ref(true)
 const downloading = ref(false)
 const error = ref('')
 
-// Per-format quality/effort controls arrive with the full settings port.
-const canDownload = computed(() => gallery.hasSelection && !downloading.value)
+// Single-item mode (lightbox Shift+D) downloads just that item.
+const canDownload = computed(
+  () => (props.singleItemId ? true : gallery.hasSelection) && !downloading.value,
+)
+const downloadCount = computed(() => (props.singleItemId ? 1 : gallery.selectionCount))
 
 function close(): void {
   if (downloading.value) return
@@ -33,8 +36,8 @@ async function download(): Promise<void> {
   try {
     const options: DownloadOptions = { format: format.value, embed_metadata: embedMetadata.value }
     const { blob, filename } = await batchDownload(
-      [...gallery.selectedItems],
-      [...gallery.selectedAlbums.keys()],
+      props.singleItemId ? [props.singleItemId] : [...gallery.selectedItems],
+      props.singleItemId ? [] : [...gallery.selectedAlbums.keys()],
       options,
     )
     const url = URL.createObjectURL(blob)
@@ -43,7 +46,7 @@ async function download(): Promise<void> {
     anchor.download = filename
     anchor.click()
     URL.revokeObjectURL(url)
-    gallery.clearSelection()
+    if (!props.singleItemId) gallery.clearSelection()
     emit('downloaded')
     close()
   } catch (e) {
@@ -58,12 +61,12 @@ async function download(): Promise<void> {
   <div v-if="open" class="modal">
     <div class="modal-content">
       <span class="close" @click="close">&times;</span>
-      <h2>Download {{ gallery.selectionCount }} item(s)</h2>
+      <h2>Download {{ downloadCount }} item(s)</h2>
 
       <div v-if="error" class="error-message">{{ error }}</div>
 
       <div id="download-summary" class="download-summary">
-        {{ gallery.selectionCount }} item(s) selected
+        {{ downloadCount }} item(s) selected
       </div>
 
       <div class="form-group">

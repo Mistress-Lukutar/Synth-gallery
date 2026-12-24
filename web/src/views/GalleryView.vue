@@ -44,6 +44,7 @@ const headerTitle = computed(() =>
 const suggestions = ref<Tag[]>([])
 const uploadOpen = ref(false)
 const downloadOpen = ref(false)
+const downloadSingleId = ref<string | null>(null)
 const albumModalOpen = ref(false)
 let suggestTimer: ReturnType<typeof setTimeout> | undefined
 let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -347,6 +348,12 @@ async function deleteSelected(): Promise<void> {
     @open-details="lightbox.detailsOpen = true"
     @album-changed="refreshFolder"
     @note-changed="refreshFolder"
+    @download-item="
+      (id) => {
+        downloadSingleId = id
+        downloadOpen = true
+      }
+    "
     @navigate="onNoteNavigate"
   />
 
@@ -357,7 +364,14 @@ async function deleteSelected(): Promise<void> {
     @uploaded="onUploaded"
   />
 
-  <DownloadModal :open="downloadOpen" @close="downloadOpen = false" />
+  <DownloadModal
+    :open="downloadOpen"
+    :single-item-id="downloadSingleId"
+    @close="
+      downloadOpen = false
+      downloadSingleId = null
+    "
+  />
 
   <AlbumModal
     :open="albumModalOpen"

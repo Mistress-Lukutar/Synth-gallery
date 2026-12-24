@@ -9,7 +9,9 @@
  * - Errors surface as typed `ApiError` with FastAPI `detail` formatting.
  */
 
-export const API_BASE: string = import.meta.env.BASE_URL
+// Runtime base path injected by the backend SPA shell ('/synth/' under a
+// subpath, '/' otherwise); absolute so deep links resolve correctly.
+export const API_BASE: string = window.__SYNTH_BASE_URL__ ?? '/'
 
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 

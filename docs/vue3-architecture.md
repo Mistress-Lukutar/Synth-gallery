@@ -204,8 +204,14 @@ Live-verified in a browser against a temp instance (login, folder tree,
 grid, search, selection, lightbox zoom/nav, details edit/save, tag add,
 album open/nav/editor/cover/add, note render/edit/save/cover).
 
+SPA serving landed ahead of the purge: `app/main.py` catch-all serves the
+built `static/dist/index.html` for client-side routes (API-prefix 404 guard,
+absolute asset rewrite, `__SYNTH_BASE_URL__` injection); `client.ts` API_BASE
+now reads the injected runtime base. Legacy page routes still win until the
+purge.
+
 Next: stage 9 (AI chat),
-10 (FastAPI serves the built SPA, legacy purge, Alembic squash, AGENTS.md).
+10 (legacy purge, Alembic squash, AGENTS.md).
 Dev loop: `uvicorn app.main:app --port 8008` + `cd web && npm run dev`
 (proxy target overridable via `SYNTH_API_TARGET`). Note: folder/album/item
 ids are TEXT UUIDs; item tags endpoint returns `explicit_tags`.
