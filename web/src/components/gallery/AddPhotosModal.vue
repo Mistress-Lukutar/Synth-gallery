@@ -3,11 +3,12 @@
  * Add-photos modal — Vue port of #add-photos-modal: pick media items from
  * the current folder, confirm to add them to the album being edited.
  */
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { apiUrl } from '../../api/client'
 import { getFolderContent } from '../../api/endpoints/folders'
 import { addAlbumItems } from '../../api/endpoints/albums'
 import type { ItemCardItem } from '../../api/types'
+import { useBackStack } from '../../composables/useBackStack'
 
 const props = defineProps<{ open: boolean; albumId: string | null; folderId: string | null }>()
 const emit = defineEmits<{ close: []; added: [] }>()
@@ -20,6 +21,8 @@ interface AvailablePhoto {
 const photos = ref<AvailablePhoto[]>([])
 const selected = ref<Set<string>>(new Set())
 const loading = ref(false)
+
+useBackStack(computed(() => props.open), 'add-photos-modal', () => emit('close'))
 
 watch(
   () => props.open,

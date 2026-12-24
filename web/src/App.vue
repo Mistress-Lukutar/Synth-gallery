@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { onMounted } from 'vue'
 import AiChatPanel from './components/ai-chat/AiChatPanel.vue'
 import ToastStack from './components/common/ToastStack.vue'
+import { installBackStack } from './lib/backStack'
 import { useAuthStore } from './stores/auth'
 import { useUiStore } from './stores/ui'
 
@@ -8,6 +10,9 @@ import { useUiStore } from './stores/ui'
 // splash so a hard reload never flashes the wrong view.
 const auth = useAuthStore()
 const ui = useUiStore()
+
+// Global Escape + mobile back-button handling for modals/lightbox.
+onMounted(() => installBackStack())
 </script>
 
 <template>

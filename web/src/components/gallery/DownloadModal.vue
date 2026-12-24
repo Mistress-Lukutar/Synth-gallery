@@ -5,6 +5,7 @@
  */
 import { computed, ref } from 'vue'
 import { batchDownload, type DownloadOptions } from '../../api/endpoints/uploads'
+import { useBackStack } from '../../composables/useBackStack'
 import { useGalleryStore } from '../../stores/gallery'
 
 const props = defineProps<{ open: boolean; singleItemId?: string | null }>()
@@ -28,6 +29,8 @@ function close(): void {
   error.value = ''
   emit('close')
 }
+
+useBackStack(computed(() => props.open), 'download-modal', close)
 
 async function download(): Promise<void> {
   if (!canDownload.value) return

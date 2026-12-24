@@ -3,8 +3,9 @@
  * Album create/rename modal — Vue port of #album-modal: name input with
  * Enter-to-save; create posts a new album, edit renames in place.
  */
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { createAlbum, renameAlbum } from '../../api/endpoints/albums'
+import { useBackStack } from '../../composables/useBackStack'
 
 const props = defineProps<{
   open: boolean
@@ -17,6 +18,8 @@ const emit = defineEmits<{ close: []; saved: [] }>()
 
 const name = ref('')
 const saving = ref(false)
+
+useBackStack(computed(() => props.open), 'album-modal', () => emit('close'))
 
 watch(
   () => props.open,

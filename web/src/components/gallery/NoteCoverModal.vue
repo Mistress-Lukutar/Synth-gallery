@@ -4,9 +4,11 @@
  * gallery-notes.js: image grid from the note's folder, click to set,
  * button to remove.
  */
+import { computed } from 'vue'
 import { apiUrl } from '../../api/client'
+import { useBackStack } from '../../composables/useBackStack'
 
-defineProps<{
+const props = defineProps<{
   open: boolean
   images: { id: string; name: string }[]
   currentCover: string | null
@@ -17,6 +19,8 @@ const emit = defineEmits<{
   select: [itemId: string]
   remove: []
 }>()
+
+useBackStack(computed(() => props.open), 'note-cover-modal', () => emit('close'))
 
 function thumbUrl(id: string): string {
   return apiUrl(`/files/${id}/thumbnail`)

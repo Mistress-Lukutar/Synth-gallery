@@ -8,6 +8,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { apiUrl } from '../../api/client'
 import type { ItemCardItem } from '../../api/types'
+import { register, unregister } from '../../lib/backStack'
 import { useLightboxStore } from '../../stores/lightbox'
 import AlbumEditorPanel from './AlbumEditorPanel.vue'
 import ItemDetailsPanel from './ItemDetailsPanel.vue'
@@ -17,6 +18,7 @@ const props = defineProps<{ folderId: string | null }>()
 const emit = defineEmits<{
   'open-details': []
   'album-changed': []
+  'album-deleted': []
   'note-changed': []
   'download-item': [itemId: string]
   navigate: [target: { folderId: string | null; photoId: string | null; fragment: string | null }]
@@ -59,8 +61,8 @@ function closeLightbox(): void {
 
 function onKeydown(event: KeyboardEvent): void {
   if (!lightbox.open) return
-  if (event.key === 'Escape') closeLightbox()
-  else if (!lightbox.isNote && event.key === 'ArrowLeft') lightbox.step(-1)
+  // Escape is handled globally by the back stack (topmost modal/lightbox).
+  if (!lightbox.isNote && event.key === 'ArrowLeft') lightbox.step(-1)
   else if (!lightbox.isNote && event.key === 'ArrowRight') lightbox.step(1)
   else if (event.key === 'D' && event.shiftKey && item.value && !lightbox.isNote) {
     // Legacy Shift+D: download dialog for the item on screen.
@@ -70,6 +72,20 @@ function onKeydown(event: KeyboardEvent): void {
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+
+// Back stack: Escape / mobile back close the lightbox when nothing else is
+// on top of it (legacy BackButtonManager 'lightbox' registration).
+watch(
+  () => lightbox.open,
+  (isOpen) => {
+    if (isOpen) register('lightbox', closeLightbox)
+    else unregister('lightbox')
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => {
+  if (lightbox.open) unregister('lightbox')
+})
 
 function onWheel(event: WheelEvent): void {
   if (!item.value || lightbox.isNote) return
@@ -274,6 +290,12 @@ const mediaStyle = () => ({
       :folder-id="props.folderId"
       @close="lightbox.albumEditorOpen = false"
       @changed="emit('album-changed')"
+      @deleted="
+        () => {
+          lightbox.close()
+          emit('album-deleted')
+        }
+      "
     />
   </div>
 </template>

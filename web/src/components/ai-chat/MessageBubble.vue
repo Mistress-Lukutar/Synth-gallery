@@ -110,6 +110,7 @@ function onVersionStep(step: number): void {
         v-model="editText"
         class="ai-msg-edit-input"
         rows="2"
+        data-escape-hold="true"
         @input="autoSize($event.target as HTMLTextAreaElement)"
         @keydown.enter.exact.prevent="onSaveEdit"
         @keydown.esc.prevent="emit('cancel-edit')"
