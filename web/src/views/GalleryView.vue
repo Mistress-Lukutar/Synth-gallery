@@ -7,11 +7,13 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiSend } from '../api/client'
+import { getAlbum } from '../api/endpoints/albums'
 import { getInitialFolder } from '../api/endpoints/folders'
-import { searchItems, searchTags } from '../api/endpoints/search'
+import { searchItems, searchTags, type SearchResultCard } from '../api/endpoints/search'
 import type { GalleryCard, ItemCardItem, Tag } from '../api/types'
 import { sortCardsByDate } from '../composables/useMasonry'
 import { applySuggestionToInput, parseSearchQuery } from '../lib/searchQuery'
+import AlbumModal from '../components/gallery/AlbumModal.vue'
 import DownloadModal from '../components/gallery/DownloadModal.vue'
 import FolderHeader from '../components/gallery/FolderHeader.vue'
 import Lightbox from '../components/gallery/Lightbox.vue'
@@ -41,6 +43,7 @@ const headerTitle = computed(() =>
 const suggestions = ref<Tag[]>([])
 const uploadOpen = ref(false)
 const downloadOpen = ref(false)
+const albumModalOpen = ref(false)
 let suggestTimer: ReturnType<typeof setTimeout> | undefined
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -155,6 +158,29 @@ function isMediaCard(card: GalleryCard): boolean {
   return card.type === 'item' && (card as ItemCardItem).item_type === 'media'
 }
 
+function isNoteCard(card: GalleryCard): boolean {
+  return card.type === 'item' && (card as ItemCardItem).item_type === 'note'
+}
+
+/** Open an album in the lightbox (tag-search matches filter the contents). */
+async function openAlbumFromCard(card: GalleryCard): Promise<void> {
+  if (card.type !== 'album') return
+  const matching = (card as SearchResultCard).matching_item_ids ?? null
+  try {
+    const album = await getAlbum(card.id)
+    lightbox.openAlbum(album, matching)
+    // Mirror the legacy photo_id pushState so the URL stays deep-linkable.
+    const allowed = matching?.length ? new Set(matching) : null
+    const first = album.items.find((it) => !allowed || allowed.has(it.id))
+    const query = { ...route.query }
+    if (first) query.photo_id = first.id
+    else delete query.photo_id
+    await router.replace({ path: '/', query })
+  } catch {
+    // Album load failure keeps the gallery as-is (legacy console.error).
+  }
+}
+
 function onOpenItem(card: GalleryCard): void {
   // While anything is selected, clicks toggle selection instead of opening.
   if (gallery.hasSelection) {
@@ -163,8 +189,29 @@ function onOpenItem(card: GalleryCard): void {
   }
   if (isMediaCard(card)) {
     lightbox.openWith(card, mediaNavOrder.value)
+  } else if (card.type === 'album') {
+    void openAlbumFromCard(card)
+  } else if (isNoteCard(card)) {
+    // Notes are documents: single-card order, no arrow navigation.
+    lightbox.openWith(card, [card])
   }
-  // Albums → stage 6, notes → stage 6.
+}
+
+/** Note reader internal links: navigate folders/photos, keep fragments local. */
+async function onNoteNavigate(target: {
+  folderId: string | null
+  photoId: string | null
+  fragment: string | null
+}): Promise<void> {
+  if (target.folderId && target.folderId !== gallery.folderId) {
+    await navigateTo(target.folderId, 'push')
+  }
+  if (target.photoId) {
+    const query = { ...route.query }
+    if (target.folderId) query.folder_id = target.folderId
+    query.photo_id = target.photoId
+    await router.push({ path: '/', query })
+  }
 }
 
 // Deep link: /?folder_id=X&photo_id=Y opens the lightbox after content load.
@@ -173,12 +220,32 @@ watch(
   ([photoId, content]) => {
     if (typeof photoId !== 'string' || !photoId || !content) return
     const card = content.items.find((c) => c.type === 'item' && c.id === photoId)
-    if (card && isMediaCard(card)) lightbox.openWith(card, mediaNavOrder.value)
+    if (!card) return
+    if (isMediaCard(card)) lightbox.openWith(card, mediaNavOrder.value)
+    else if (isNoteCard(card)) lightbox.openWith(card, [card])
+  },
+)
+
+// Keep ?photo_id= in sync while the lightbox navigates (legacy pushState).
+watch(
+  () => [lightbox.open, lightbox.current?.id] as const,
+  ([isOpen, currentId]) => {
+    if (!isOpen || typeof currentId !== 'string') return
+    if (route.query.photo_id === currentId) return
+    void router.replace({ path: '/', query: { ...route.query, photo_id: currentId } })
   },
 )
 
 async function onUploaded(): Promise<void> {
   uploadOpen.value = false
+  if (gallery.folderId) {
+    await gallery.loadContent(gallery.folderId)
+    void folders.load()
+  }
+}
+
+/** Album/note edits inside the lightbox: refresh the folder behind it. */
+async function refreshFolder(): Promise<void> {
   if (gallery.folderId) {
     await gallery.loadContent(gallery.folderId)
     void folders.load()
@@ -217,7 +284,7 @@ async function deleteSelected(): Promise<void> {
           @upload="uploadOpen = true"
           @share="() => undefined"
           @edit-folder="() => undefined"
-          @create-album="() => undefined"
+          @create-album="albumModalOpen = true"
           @select-all="gallery.selectAllCards(displayedCards)"
           @deselect-all="gallery.clearSelection()"
           @download-selected="downloadOpen = true"
@@ -274,7 +341,13 @@ async function deleteSelected(): Promise<void> {
     @click="ui.closeSidebar()"
   ></div>
 
-  <Lightbox @open-details="lightbox.detailsOpen = true" />
+  <Lightbox
+    :folder-id="gallery.folderId"
+    @open-details="lightbox.detailsOpen = true"
+    @album-changed="refreshFolder"
+    @note-changed="refreshFolder"
+    @navigate="onNoteNavigate"
+  />
 
   <UploadModal
     :open="uploadOpen"
@@ -284,6 +357,14 @@ async function deleteSelected(): Promise<void> {
   />
 
   <DownloadModal :open="downloadOpen" @close="downloadOpen = false" />
+
+  <AlbumModal
+    :open="albumModalOpen"
+    mode="create"
+    :folder-id="gallery.folderId"
+    @close="albumModalOpen = false"
+    @saved="refreshFolder"
+  />
 </template>
 
 <style scoped>

@@ -1,22 +1,32 @@
 <script setup lang="ts">
 /**
- * Lightbox — Vue port of gallery-lightbox.js (media view core: open/close,
- * prev/next, zoom/pan, JXL fallback, unsupported-video overlay, copy link).
- * Album context, note reader and the details panel arrive in later stages.
+ * Lightbox — Vue port of gallery-lightbox.js: media view (open/close,
+ * prev/next, zoom/pan, JXL fallback, unsupported-video overlay, copy link),
+ * note reader mode and the album context (bars, edit-album panel, empty
+ * album placeholder).
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { apiUrl } from '../../api/client'
 import type { ItemCardItem } from '../../api/types'
 import { useLightboxStore } from '../../stores/lightbox'
+import AlbumEditorPanel from './AlbumEditorPanel.vue'
 import ItemDetailsPanel from './ItemDetailsPanel.vue'
+import NoteReader from './NoteReader.vue'
 
-const emit = defineEmits<{ 'open-details': [] }>()
+const props = defineProps<{ folderId: string | null }>()
+const emit = defineEmits<{
+  'open-details': []
+  'album-changed': []
+  'note-changed': []
+  navigate: [target: { folderId: string | null; photoId: string | null; fragment: string | null }]
+}>()
 
 const lightbox = useLightboxStore()
 
 const item = ref<ItemCardItem | null>(null)
 const imgFallbackTried = ref(false)
 const videoFailed = ref(false)
+const noteReader = ref<InstanceType<typeof NoteReader> | null>(null)
 let dragState: { x: number; y: number } | null = null
 
 watch(
@@ -40,23 +50,30 @@ function onImageError(): void {
   }
 }
 
+function closeLightbox(): void {
+  // Leaving the note editor saves first (fire-and-forget, like legacy).
+  void noteReader.value?.saveIfEditing()
+  lightbox.close()
+}
+
 function onKeydown(event: KeyboardEvent): void {
   if (!lightbox.open) return
-  if (event.key === 'Escape') lightbox.close()
-  else if (event.key === 'ArrowLeft') lightbox.step(-1)
-  else if (event.key === 'ArrowRight') lightbox.step(1)
+  if (event.key === 'Escape') closeLightbox()
+  else if (!lightbox.isNote && event.key === 'ArrowLeft') lightbox.step(-1)
+  else if (!lightbox.isNote && event.key === 'ArrowRight') lightbox.step(1)
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 function onWheel(event: WheelEvent): void {
-  if (!item.value) return
+  if (!item.value || lightbox.isNote) return
   event.preventDefault()
   lightbox.zoomBy(event.deltaY < 0 ? 1.15 : 1 / 1.15)
 }
 
 function onPointerDown(event: PointerEvent): void {
+  if (lightbox.isNote) return
   dragState = { x: event.clientX, y: event.clientY }
   ;(event.target as HTMLElement).setPointerCapture?.(event.pointerId)
 }
@@ -93,11 +110,16 @@ const mediaStyle = () => ({
 </script>
 
 <template>
-  <div v-if="lightbox.open && item" id="lightbox" class="lightbox">
-    <div class="lightbox-overlay" @click="lightbox.close()"></div>
+  <div
+    v-if="lightbox.open && (item || lightbox.emptyAlbum)"
+    id="lightbox"
+    class="lightbox"
+    :class="{ 'note-mode': lightbox.isNote, 'panel-open': lightbox.albumEditorOpen }"
+  >
+    <div class="lightbox-overlay" @click="closeLightbox"></div>
 
     <div class="lightbox-top-bar">
-      <button class="lightbox-close" title="Close (Esc)" type="button" @click="lightbox.close()">
+      <button class="lightbox-close" title="Close (Esc)" type="button" @click="closeLightbox">
         &times;
       </button>
     </div>
@@ -105,6 +127,7 @@ const mediaStyle = () => ({
     <div class="lightbox-bottom-bar">
       <div class="lightbox-bottom-spacer"></div>
       <button
+        v-if="item"
         class="lightbox-bottom-btn"
         title="Copy link"
         type="button"
@@ -115,7 +138,13 @@ const mediaStyle = () => ({
           <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
         </svg>
       </button>
-      <button class="lightbox-bottom-btn hidden" title="Edit Album" type="button">
+      <button
+        v-if="lightbox.albumContext"
+        class="lightbox-bottom-btn"
+        title="Edit Album"
+        type="button"
+        @click="lightbox.albumEditorOpen = true"
+      >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <rect x="3" y="3" width="7" height="7" rx="1" />
           <rect x="14" y="3" width="7" height="7" rx="1" />
@@ -124,6 +153,7 @@ const mediaStyle = () => ({
         </svg>
       </button>
       <button
+        v-if="item && !lightbox.isNote"
         class="lightbox-bottom-btn"
         title="Edit Details"
         type="button"
@@ -137,6 +167,7 @@ const mediaStyle = () => ({
     </div>
 
     <button
+      v-if="!lightbox.isNote && !lightbox.emptyAlbum"
       class="lightbox-nav lightbox-prev"
       title="Previous (←)"
       type="button"
@@ -145,6 +176,7 @@ const mediaStyle = () => ({
       ‹
     </button>
     <button
+      v-if="!lightbox.isNote && !lightbox.emptyAlbum"
       class="lightbox-nav lightbox-next"
       title="Next (→)"
       type="button"
@@ -153,8 +185,18 @@ const mediaStyle = () => ({
       ›
     </button>
 
-    <div class="lightbox-album-indicator hidden">
-      <div class="album-indicator-bars"></div>
+    <div
+      v-if="lightbox.albumContext && !lightbox.emptyAlbum"
+      class="lightbox-album-indicator"
+    >
+      <div class="album-indicator-bars">
+        <div
+          v-for="(pid, i) in lightbox.albumContext.photoIds"
+          :key="pid"
+          class="album-bar"
+          :class="{ active: i === lightbox.index }"
+        ></div>
+      </div>
     </div>
 
     <div class="lightbox-main">
@@ -166,7 +208,38 @@ const mediaStyle = () => ({
         @pointerup="onPointerUp"
         @dblclick="lightbox.toggleZoom()"
       >
-        <div class="lightbox-media" id="lightbox-media" :style="mediaStyle()">
+        <div v-if="lightbox.emptyAlbum" class="lightbox-media">
+          <div
+            class="empty-album-placeholder"
+            style="
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              height: 100%;
+              color: var(--text-muted);
+              flex-direction: column;
+              gap: 1rem;
+            "
+          >
+            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1">
+              <rect x="3" y="3" width="7" height="7" rx="1" />
+              <rect x="14" y="3" width="7" height="7" rx="1" />
+              <rect x="3" y="14" width="7" height="7" rx="1" />
+              <rect x="14" y="14" width="7" height="7" rx="1" />
+            </svg>
+            <span>Empty Album</span>
+          </div>
+        </div>
+
+        <NoteReader
+          v-else-if="lightbox.isNote"
+          ref="noteReader"
+          @close="closeLightbox"
+          @navigate="(target) => emit('navigate', target)"
+          @changed="emit('note-changed')"
+        />
+
+        <div v-else-if="item" class="lightbox-media" id="lightbox-media" :style="mediaStyle()">
           <video
             v-if="item.media_type === 'video'"
             :src="mediaUrl(item.id)"
@@ -188,7 +261,15 @@ const mediaStyle = () => ({
       </div>
     </div>
 
-    <ItemDetailsPanel />
+    <ItemDetailsPanel v-if="item && !lightbox.isNote" />
+
+    <AlbumEditorPanel
+      v-if="lightbox.albumEditorOpen && lightbox.albumContext"
+      :album-id="lightbox.albumContext.albumId"
+      :folder-id="props.folderId"
+      @close="lightbox.albumEditorOpen = false"
+      @changed="emit('album-changed')"
+    />
   </div>
 </template>
 
