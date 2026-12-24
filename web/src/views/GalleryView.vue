@@ -15,6 +15,7 @@ import { sortCardsByDate } from '../composables/useMasonry'
 import { applySuggestionToInput, parseSearchQuery } from '../lib/searchQuery'
 import AlbumModal from '../components/gallery/AlbumModal.vue'
 import DownloadModal from '../components/gallery/DownloadModal.vue'
+import FolderModal from '../components/gallery/FolderModal.vue'
 import FolderHeader from '../components/gallery/FolderHeader.vue'
 import Lightbox from '../components/gallery/Lightbox.vue'
 import MasonryGrid from '../components/gallery/MasonryGrid.vue'
@@ -48,6 +49,11 @@ const uploadOpen = ref(false)
 const downloadOpen = ref(false)
 const downloadSingleId = ref<string | null>(null)
 const albumModalOpen = ref(false)
+/** Folder create/edit modal state (legacy #folder-modal). */
+const folderModal = ref<{
+  mode: 'create' | 'edit'
+  folder: { id: string; name: string } | null
+} | null>(null)
 let suggestTimer: ReturnType<typeof setTimeout> | undefined
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -253,6 +259,24 @@ function closeDownloadModal(): void {
   downloadSingleId.value = null
 }
 
+/** Folder renamed/created: refresh the tree and the open folder header. */
+async function onFolderSaved(): Promise<void> {
+  void folders.load()
+  if (gallery.folderId) await gallery.loadContent(gallery.folderId)
+}
+
+/** Folder deleted: fall back to the default folder when it was the open one. */
+async function onFolderDeleted(): Promise<void> {
+  const deletedId = folderModal.value?.folder?.id ?? null
+  folderModal.value = null
+  void folders.load()
+  if (deletedId && deletedId === gallery.folderId) {
+    await goDefault()
+  } else if (gallery.folderId) {
+    await gallery.loadContent(gallery.folderId)
+  }
+}
+
 /** Album/note edits inside the lightbox: refresh the folder behind it. */
 async function refreshFolder(): Promise<void> {
   if (gallery.folderId) {
@@ -284,7 +308,7 @@ async function deleteSelected(): Promise<void> {
       @navigate="(id) => navigateTo(id, 'push')"
       @go-default="goDefault"
       @toggle-ai="ui.toggleAiPanel()"
-      @add-folder="() => undefined"
+      @add-folder="folderModal = { mode: 'create', folder: null }"
     />
 
     <div class="main-content">
@@ -298,7 +322,7 @@ async function deleteSelected(): Promise<void> {
           @sort-change="(mode) => gallery.folderId != null && gallery.applySort(gallery.folderId, mode)"
           @upload="uploadOpen = true"
           @share="() => undefined"
-          @edit-folder="() => undefined"
+          @edit-folder="folder && (folderModal = { mode: 'edit', folder })"
           @create-album="albumModalOpen = true"
           @select-all="gallery.selectAllCards(displayedCards)"
           @deselect-all="gallery.clearSelection()"
@@ -390,5 +414,15 @@ async function deleteSelected(): Promise<void> {
     :folder-id="gallery.folderId"
     @close="albumModalOpen = false"
     @saved="refreshFolder"
+  />
+
+  <FolderModal
+    :open="folderModal !== null"
+    :mode="folderModal?.mode ?? 'create'"
+    :folder="folderModal?.folder ?? null"
+    :parent-folder-id="gallery.folderId"
+    @close="folderModal = null"
+    @saved="onFolderSaved"
+    @deleted="onFolderDeleted"
   />
 </template>
