@@ -11,7 +11,7 @@ Synth Gallery is a **personal media vault** with server-side encryption, hardwar
 - **Hardware Key Login**: WebAuthn/FIDO2 support (YubiKey, etc.) for passwordless authentication
 - **Folder Hierarchy**: Nested folders with sharing support (Viewer/Editor permissions)
 - **Albums**: Group related media with drag-and-drop reordering
-- **Tags & Search**: Categorize and find content quickly; tags carry Markdown descriptions (AI-editable via `set_tag_descriptions`, `[[tag]]` wiki-links); PMI-based tag suggestions learn from accept/reject feedback — a rejected tag is hidden from that item's suggestions for good
+- **Tags & Search**: Categorize and find content quickly; tags carry Markdown descriptions (AI-editable via `set_tag_descriptions`; full dictionary editing — rename, category, implications, delete with optional remap — via the `update_tag` / `delete_tag` tools, `[[tag]]` wiki-links); PMI-based tag suggestions learn from accept/reject feedback — a rejected tag is hidden from that item's suggestions for good
 - **AI Chat**: In-site assistant sidebar with server-side tool-call agent loop; per-user LLM provider keys encrypted with the user's DEK; vision via user-approved `view_images`
 - **AI Agents**: per-user chat personas (system prompt + explicit tool allow-list) with three seeded built-ins; every mutating tool call pauses the turn for an approval card in the chat (optional per-chat "always allow")
 - **Backup & Recovery**: Full backups with integrity verification and recovery keys; the newest archive is prefixed `latest-`, and rotation moves that prefix to the newly created backup
@@ -475,6 +475,14 @@ the default assistant (no agent = every tool, generic prompt).
   resumes the turn; `always_allow` remembers `(conversation_id, tool_name)`
   in-process for the session. Pending confirmations use the same TTL and
   replay-dropping pattern as vision requests.
+- **Vision approval**: the `view_images` executor raises
+  `VisionRequestSignal`, pausing the turn with an SSE `vision_request`
+  card (Allow / **Always allow** / Deny — same in-process grant pattern
+  as mutations: `always_allow` on
+  `/vision/{request_id}/decision` adds the conversation to
+  `_vision_allowed`, and further `view_images` calls in that chat
+  hydrate their images inline with an "Auto-approved" tool result
+  instead of pausing). Denials answer with a "denied" tool result.
 - **Message attachments**: `SendMessageRequest` accepts `item_ids` and
   `album_ids`; the route expands each album to its member item ids via
   `AlbumService.list_album_item_ids` (visibility-checked — unknown or
@@ -502,8 +510,16 @@ the default assistant (no agent = every tool, generic prompt).
   (`tags.description`, cap `TAG_DESCRIPTION_MAX_CHARS`). The mutating
   `set_tag_descriptions` tool (category `tags`, confirmation `always`,
   Curator built-in) bulk-rewrites them all-or-nothing via
-  `TagService`-style name resolution. Descriptions may cross-reference
-  tags with `[[tag_name]]` wiki-links: preprocessing/parse helpers live in
+  `TagService`-style name resolution. Full dictionary maintenance lives in
+  two more `tags`/`always` tools, both Curator-only: `update_tag` (one tag
+  per call: rename with duplicate-name pre-check, category change by
+  slug/name or id, `add_implications`/`remove_implications` resolved by
+  name — everything validated before the first write, cycles and
+  self-implication rejected) and `delete_tag` (mode `delete` removes the
+  tag outright; mode `remap` re-points every usage onto a `target` tag via
+  `TagService.remap_tag` first — the synonym-safe merge). Descriptions may
+  cross-reference tags with `[[tag_name]]` wiki-links: preprocessing/parse
+  helpers live in
   `app/static/js/tag-links.js`; tag descriptions are rendered with marked +
   DOMPurify by `tags-page.js` inside the in-gallery `#tags-view` (the old
   `/tags` template was deleted — see section 6i). Wiki-links navigate
@@ -594,7 +610,10 @@ messages append to and that history replay walks.
   a new branch root. The inserted row becomes the active leaf.
 - **Reading**: `get_messages` walks parent links from the active leaf to
   the root (legacy `active_leaf_id` NULL = old "newest N by id" behavior);
-  LLM replay and the GET history endpoint share it.
+  LLM replay and the GET history endpoint share it. The branch is returned
+  **uncapped** (`limit=None` default — the old 100-message default silently
+  dropped the oldest history from the model's context after ~50 tool
+  calls); an explicit `limit` still slices the newest N.
 - **Edit/retry**: `POST .../messages` with `edit_of_message_id` replaces an
   earlier user message as a NEW sibling version (branching off the
   original's parent — the old branch is kept, never deleted).
@@ -642,7 +661,10 @@ messages append to and that history replay walks.
   `config.TOOL_RESULT_LIMIT` (env `SYNTH_TOOL_RESULT_LIMIT`, default
   16000) BEFORE persisting, so truncation is visible in the stored
   history. `list_folder` pages its items with `offset` (max limit 1000,
-  compact entries without the constant `type` field).
+  compact entries without the constant `type` field); `search_items` is
+  paged the same way (`limit` 1–50, default 20, plus `offset` and
+  `next_offset` — the model walks the whole `total` in pages instead of
+  seeing only the first page).
 - **Suggestion feedback**: `record_tag_feedback` (category `tags`,
   confirmation `always`, Tagger + Curator) batch-records
   accepted/rejected verdicts on `get_tag_suggestions` output (accepting

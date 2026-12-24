@@ -508,3 +508,322 @@ def test_record_tag_feedback_validates_arguments(
             },
             test_user["id"],
         )
+
+
+# ============================================================================
+# update_tag (rename / category / implications)
+# ============================================================================
+
+def test_update_tag_renames_and_preserves_edges(
+    db_connection, test_user, tag_ids
+):
+    impl_repo = TagImplicationRepository(db_connection)
+
+    result = _call(
+        "update_tag",
+        {"name": "red_fox", "new_name": "red_fox_vulpes"},
+        test_user["id"],
+    )
+    assert result["updated"]["name"] == "red_fox_vulpes"
+    assert result["updated"]["renamed_from"] == "red_fox"
+
+    # Same row: id, description and the implication edge survive.
+    assert result["updated"]["id"] == tag_ids["red_fox"]
+    repo = TagsRepository(db_connection)
+    renamed = repo.get_by_id(tag_ids["red_fox"])
+    assert renamed["name"] == "red_fox_vulpes"
+    assert renamed["description"] == "a fox with red fur"
+    assert repo.get_by_name("red_fox") == []
+    assert impl_repo.get_direct_implications([tag_ids["red_fox"]]) == {
+        tag_ids["red_fox"]: [tag_ids["canine"]]
+    }
+
+
+def test_update_tag_changes_category_by_slug_and_id(
+    db_connection, test_user, tag_ids
+):
+    result = _call(
+        "update_tag", {"name": "dragon", "category": "general"}, test_user["id"]
+    )
+    assert result["updated"]["category"] == "General"
+
+    result = _call(
+        "update_tag",
+        {"name": "dragon", "category_id": 2},
+        test_user["id"],
+    )
+    assert result["updated"]["category"] == "Species"
+
+
+def test_update_tag_add_and_remove_implications(
+    db_connection, test_user, tag_ids
+):
+    impl_repo = TagImplicationRepository(db_connection)
+
+    result = _call(
+        "update_tag",
+        {"name": "red_fox", "add_implications": ["dragon"]},
+        test_user["id"],
+    )
+    assert result["implications_added"] == ["dragon"]
+    assert sorted(impl_repo.get_direct_implications([tag_ids["red_fox"]])[
+        tag_ids["red_fox"]
+    ]) == sorted([tag_ids["canine"], tag_ids["dragon"]])
+
+    # The pre-existing edge is not touched and re-adding is reported.
+    result = _call(
+        "update_tag",
+        {
+            "name": "red_fox",
+            "add_implications": ["canine"],
+            "remove_implications": ["dragon"],
+        },
+        test_user["id"],
+    )
+    assert result["implications_already_existed"] == ["canine"]
+    assert result["implications_removed"] == ["dragon"]
+    assert impl_repo.get_direct_implications([tag_ids["red_fox"]]) == {
+        tag_ids["red_fox"]: [tag_ids["canine"]]
+    }
+
+    # Removing an edge that does not exist is a reported no-op.
+    result = _call(
+        "update_tag",
+        {"name": "red_fox", "remove_implications": ["dragon"]},
+        test_user["id"],
+    )
+    assert "implications_removed" not in result
+
+
+def test_update_tag_rejects_cycle_without_writing(
+    db_connection, test_user, tag_ids
+):
+    impl_repo = TagImplicationRepository(db_connection)
+    with pytest.raises(ToolError) as excinfo:
+        _call(
+            "update_tag",
+            {"name": "canine", "add_implications": ["red_fox"]},
+            test_user["id"],
+        )
+    assert "cycle" in str(excinfo.value)
+    assert impl_repo.get_direct_implications([tag_ids["canine"]]) == {}
+
+
+def test_update_tag_unknown_target_writes_nothing(
+    db_connection, test_user, tag_ids
+):
+    with pytest.raises(ToolError) as excinfo:
+        _call(
+            "update_tag",
+            {"name": "red_fox", "add_implications": ["missing_tag"]},
+            test_user["id"],
+        )
+    assert "missing_tag" in str(excinfo.value)
+    assert TagImplicationRepository(db_connection).get_direct_implications(
+        [tag_ids["red_fox"]]
+    ) == {tag_ids["red_fox"]: [tag_ids["canine"]]}
+
+    # Renaming onto a taken name fails and keeps the old name.
+    with pytest.raises(ToolError) as excinfo:
+        _call(
+            "update_tag",
+            {"name": "red_fox", "new_name": "dragon"},
+            test_user["id"],
+        )
+    assert "taken" in str(excinfo.value)
+    assert TagsRepository(db_connection).get_by_id(
+        tag_ids["red_fox"]
+    )["name"] == "red_fox"
+
+
+def test_update_tag_validates_arguments(db_connection, test_user, tag_ids):
+    with pytest.raises(ToolError) as excinfo:
+        _call("update_tag", {"name": "red_fox"}, test_user["id"])
+    assert "nothing to change" in str(excinfo.value)
+
+    with pytest.raises(ToolError):
+        _call(
+            "update_tag",
+            {"name": "red_fox", "category": "general", "category_id": 1},
+            test_user["id"],
+        )
+    with pytest.raises(ToolError):
+        _call(
+            "update_tag",
+            {"name": "red_fox", "category": "no_such_category"},
+            test_user["id"],
+        )
+    with pytest.raises(ToolError):
+        _call(
+            "update_tag",
+            {"name": "red_fox", "add_implications": ["red_fox"]},
+            test_user["id"],
+        )
+    with pytest.raises(ToolError):
+        _call(
+            "update_tag",
+            {"name": "missing_tag", "new_name": "x"},
+            test_user["id"],
+        )
+
+
+# ============================================================================
+# delete_tag (delete / remap)
+# ============================================================================
+
+@pytest.fixture(scope="function")
+def fox_items(db_connection, test_user, tag_ids) -> list:
+    """Two items explicitly tagged red_fox, one of them also canine."""
+    folder = FolderRepository(db_connection).create("Foxes", test_user["id"])
+    item_ids = []
+    for i in range(2):
+        item_id = ItemRepository(db_connection).create(
+            item_type="media",
+            folder_id=folder,
+            user_id=test_user["id"],
+            title=f"fox_{i}.jpg",
+        )
+        db_connection.execute(
+            "INSERT INTO item_tags (item_id, tag_id, is_explicit) VALUES (?, ?, 1)",
+            (item_id, tag_ids["red_fox"]),
+        )
+        if i == 0:
+            db_connection.execute(
+                "INSERT INTO item_tags (item_id, tag_id, is_explicit) VALUES (?, ?, 1)",
+                (item_id, tag_ids["canine"]),
+            )
+        item_ids.append(item_id)
+    db_connection.commit()
+    return item_ids
+
+
+def test_delete_tag_removes_entry_and_usages(
+    db_connection, test_user, tag_ids, fox_items
+):
+    result = _call(
+        "delete_tag", {"name": "red_fox", "mode": "delete"}, test_user["id"]
+    )
+    assert result == {
+        "deleted": "red_fox",
+        "mode": "delete",
+        "implication_edges_removed": 1,
+    }
+
+    repo = TagsRepository(db_connection)
+    assert repo.get_by_name("red_fox") == []
+    remaining = db_connection.execute(
+        "SELECT COUNT(*) AS cnt FROM item_tags WHERE tag_id = ?",
+        (tag_ids["red_fox"],),
+    ).fetchone()["cnt"]
+    assert remaining == 0
+    # The canine edge on the shared item is untouched.
+    assert [
+        t["id"] for t in repo.get_item_tags_explicit(fox_items[0])
+    ] == [tag_ids["canine"]]
+
+
+def test_delete_tag_remap_moves_usages_to_target(
+    db_connection, test_user, tag_ids, fox_items
+):
+    result = _call(
+        "delete_tag",
+        {"name": "red_fox", "mode": "remap", "target": "canine"},
+        test_user["id"],
+    )
+    assert result == {
+        "deleted": "red_fox",
+        "mode": "remap",
+        "target": "canine",
+        "implication_edges_removed": 1,
+    }
+
+    repo = TagsRepository(db_connection)
+    assert repo.get_by_name("red_fox") == []
+    # Both items now carry canine; item 0 had it explicitly already,
+    # item 1 gained it explicit via the remap.
+    assert [
+        t["id"] for t in repo.get_item_tags_explicit(fox_items[0])
+    ] == [tag_ids["canine"]]
+    assert [
+        t["id"] for t in repo.get_item_tags_explicit(fox_items[1])
+    ] == [tag_ids["canine"]]
+    # The deleted tag's implication edge is gone, not re-created.
+    assert TagImplicationRepository(db_connection).get_direct_implications(
+        [tag_ids["canine"]]
+    ) == {}
+
+
+def test_delete_tag_validates_arguments(db_connection, test_user, tag_ids):
+    with pytest.raises(ToolError) as excinfo:
+        _call(
+            "delete_tag", {"name": "red_fox", "mode": "remap"}, test_user["id"]
+        )
+    assert "target" in str(excinfo.value)
+
+    with pytest.raises(ToolError):
+        _call(
+            "delete_tag",
+            {"name": "red_fox", "mode": "remap", "target": "missing_tag"},
+            test_user["id"],
+        )
+    with pytest.raises(ToolError):
+        _call(
+            "delete_tag",
+            {"name": "red_fox", "mode": "remap", "target": "red_fox"},
+            test_user["id"],
+        )
+    with pytest.raises(ToolError):
+        _call("delete_tag", {"name": "missing_tag"}, test_user["id"])
+    with pytest.raises(ToolError):
+        _call(
+            "delete_tag", {"name": "red_fox", "mode": "nuke"}, test_user["id"]
+        )
+    # Nothing above may have deleted anything.
+    assert TagsRepository(db_connection).get_by_id(
+        tag_ids["red_fox"]
+    ) is not None
+
+
+# ============================================================================
+# search_items pagination
+# ============================================================================
+
+def test_search_items_pages_results(db_connection, test_user, tag_ids):
+    """The 7 dragon-tagged items from the tag_ids fixture are walked in
+    pages via offset/next_offset instead of being capped at one page."""
+    first = _call(
+        "search_items", {"query": "dragon", "limit": 3}, test_user["id"]
+    )
+    assert first["total"] == 7
+    assert len(first["items"]) == 3
+    assert first["offset"] == 0
+    assert first["next_offset"] == 3
+
+    middle = _call(
+        "search_items",
+        {"query": "dragon", "limit": 3, "offset": 3},
+        test_user["id"],
+    )
+    assert len(middle["items"]) == 3
+    assert middle["next_offset"] == 6
+
+    tail = _call(
+        "search_items",
+        {"query": "dragon", "limit": 3, "offset": 6},
+        test_user["id"],
+    )
+    assert len(tail["items"]) == 1
+    assert "next_offset" not in tail
+
+    # Pages tile the result set without overlaps or gaps.
+    seen = [i["id"] for i in first["items"] + middle["items"] + tail["items"]]
+    assert len(set(seen)) == 7
+
+    # An offset past the end answers an empty final page.
+    beyond = _call(
+        "search_items",
+        {"query": "dragon", "limit": 3, "offset": 7},
+        test_user["id"],
+    )
+    assert beyond["items"] == []
+    assert "next_offset" not in beyond

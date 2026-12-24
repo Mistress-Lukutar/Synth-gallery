@@ -709,6 +709,85 @@ def test_vision_denied_continues_without_images(
     assert tool_part["images"] == []
 
 
+def test_vision_always_allow_skips_future_pauses(
+    authenticated_client, csrf, db_connection, test_user, dek, monkeypatch,
+    uploaded_photo,
+):
+    """'Always allow' on the approval card: further view_images calls in
+    the same conversation attach images inline, without pausing."""
+    _configure_provider(db_connection, test_user["id"], dek)
+    fake = FakeLLMClient([
+        *_vision_script(uploaded_photo["id"]),
+        [
+            ToolCallsReady(
+                [
+                    ToolCall(
+                        "v2",
+                        "view_images",
+                        json.dumps({
+                            "item_ids": [uploaded_photo["id"]],
+                            "reason": "tag again",
+                        }),
+                    )
+                ],
+                "",
+            ),
+            TurnComplete(StopReason.TOOL_USE),
+        ],
+        _text_turn("Seen again", in_tokens=5, out_tokens=2),
+    ])
+    monkeypatch.setattr(
+        ai_chat_service_module, "_get_llm_client", lambda protocol: fake
+    )
+    conversation = _create_conversation(authenticated_client, csrf)
+
+    # Turn 1: view_images pauses as usual; grant with always_allow.
+    response = _post_message(
+        authenticated_client, csrf, conversation["id"], "tag this photo"
+    )
+    assert response.status_code == 200
+    events = _parse_sse(response.text)
+    requests_received = _events_by_name(events, "vision_request")
+    assert len(requests_received) == 1
+    request_id = requests_received[0]["request_id"]
+
+    decision = authenticated_client.post(
+        f"/api/ai/chat/conversations/{conversation['id']}"
+        f"/vision/{request_id}/decision",
+        json={"approved": True, "always_allow": True},
+        headers=csrf,
+    )
+    assert decision.status_code == 200
+
+    # Turn 2: another view_images call runs without any approval card.
+    response2 = _post_message(
+        authenticated_client, csrf, conversation["id"], "tag it again"
+    )
+    assert response2.status_code == 200
+    events2 = _parse_sse(response2.text)
+    assert _events_by_name(events2, "vision_request") == []
+    results = _events_by_name(events2, "tool_result")
+    assert results and results[0]["call_id"] == "v2"
+    assert results[0]["is_error"] is False
+    assert "Auto-approved" in results[0]["content"]
+    tokens = "".join(p["text"] for p in _events_by_name(events2, "token"))
+    assert tokens == "Seen again"
+    assert events2[-1][0] == "turn_done"
+
+    # The auto-approved result persisted with the attached image, exactly
+    # like a manually approved one.
+    messages = AiChatRepository(db_connection).get_messages(conversation["id"])
+    tool_parts = [
+        part for message in messages if message["role"] == "tool"
+        for part in message["parts"]
+    ]
+    assert tool_parts[-1]["images"] == [uploaded_photo["id"]]
+    assert tool_parts[-1]["content"].startswith("Auto-approved")
+
+    assert not ai_chat_service_module._active_users
+    assert not ai_chat_service_module._pending_vision
+
+
 def test_vision_decision_unknown_request_404_and_expired_410(
     authenticated_client, csrf, db_connection, test_user, dek, monkeypatch,
     uploaded_photo,
@@ -1137,6 +1216,42 @@ def test_conversations_crud_and_cascade(
 
 
 # ============================================================================
+# 9b. Uncapped message history
+# ============================================================================
+
+def test_message_history_not_capped_at_legacy_100(
+    authenticated_client, db_connection, test_user
+):
+    """History replay and GET /messages return the whole branch.
+
+    The repository used to default to the last 100 messages, which
+    silently dropped the oldest history from the LLM context once a
+    conversation gathered enough tool calls.
+    """
+    repo = AiChatRepository(db_connection)
+    conversation = repo.create_conversation(test_user["id"])
+    for i in range(105):
+        repo.add_message(
+            conversation["id"], "user", [{"type": "text", "text": f"m{i}"}]
+        )
+
+    full = repo.get_messages(conversation["id"])
+    assert len(full) == 105
+    assert full[0]["parts"][0]["text"] == "m0"
+    assert full[-1]["parts"][0]["text"] == "m104"
+
+    # GET /messages mirrors the uncapped replay.
+    listed = authenticated_client.get(
+        f"/api/ai/chat/conversations/{conversation['id']}/messages"
+    )
+    assert listed.status_code == 200
+    assert len(listed.json()["messages"]) == 105
+
+    # An explicit limit still slices the newest messages.
+    assert len(repo.get_messages(conversation["id"], limit=10)) == 10
+
+
+# ============================================================================
 # 10. Partial text persisted on disconnect
 # ============================================================================
 
@@ -1201,6 +1316,7 @@ def test_tool_registry_has_expected_tools():
         "get_tag_info", "list_folders", "list_albums", "list_album_items",
         "get_tag_suggestions", "record_tag_feedback",
         "audit_library", "add_item_tags", "remove_item_tags", "create_tags",
+        "update_tag", "delete_tag",
         "update_item", "set_item_metadata", "set_tag_descriptions",
         "create_note", "write_note", "edit_note", "create_folder",
         "create_album", "add_items_to_album",

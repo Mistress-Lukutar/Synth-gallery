@@ -258,17 +258,19 @@ class AiChatRepository(Repository):
         return message
 
     def get_messages(
-        self, conversation_id: str, limit: int = 100
+        self, conversation_id: str, limit: Optional[int] = None
     ) -> List[dict]:
         """Get the messages of the active branch, oldest first.
 
-        With an active leaf the returned list is the root-to-leaf path of
-        that branch (capped at the last ``limit`` messages); without one
-        the legacy "newest N by id" behavior applies.
+        With an active leaf the returned list is the full root-to-leaf
+        path of that branch; without one the legacy "newest N by id"
+        behavior applies. ``limit`` optionally caps the returned count —
+        history replay always wants the whole branch, so the default is
+        ``None`` (no cap).
 
         Args:
             conversation_id: Conversation ID.
-            limit: Maximum number of messages to return.
+            limit: Optional maximum number of messages to return.
 
         Returns:
             List of message dicts with ``parts`` parsed from JSON, oldest
@@ -298,11 +300,15 @@ class AiChatRepository(Repository):
                     message["parts"] = []
             return messages
 
-        cursor = self._execute(
+        query = (
             "SELECT id, role, parts, parent_id, created_at FROM ai_messages "
-            "WHERE conversation_id = ? ORDER BY id DESC LIMIT ?",
-            (conversation_id, limit),
+            "WHERE conversation_id = ? ORDER BY id DESC"
         )
+        params: list = [conversation_id]
+        if limit:
+            query += " LIMIT ?"
+            params.append(limit)
+        cursor = self._execute(query, tuple(params))
         messages = []
         for row in reversed(cursor.fetchall()):
             message = dict(row)

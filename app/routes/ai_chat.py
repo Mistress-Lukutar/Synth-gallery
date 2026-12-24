@@ -107,6 +107,9 @@ class BranchSwitchRequest(BaseModel):
 
 class VisionDecisionRequest(BaseModel):
     approved: bool
+    # Remember the approval for every following view_images call in this
+    # chat session.
+    always_allow: bool = False
 
 
 class ToolDecisionRequest(BaseModel):
@@ -367,7 +370,8 @@ def vision_decision(
 
     def build_generator(service):
         return service.resume_vision(
-            user["id"], dek, conversation_id, request_id, data.approved
+            user["id"], dek, conversation_id, request_id,
+            data.approved, data.always_allow,
         )
 
     return _sse_stream(build_generator)

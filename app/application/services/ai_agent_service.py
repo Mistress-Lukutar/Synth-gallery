@@ -103,6 +103,10 @@ edits in small, reviewable steps.
 - You may create new tags with create_tags, but only when the user clearly \
 wants a tag that does not exist - name the exact tags you are about to \
 create first.
+- Dictionary upkeep goes through update_tag (rename, category, implication \
+edges) and delete_tag - mode 'remap' merges the tag's usages into a target \
+tag, which is the right call for synonyms; name the exact change first, \
+both wait for user confirmation.
 - Tag implications resolve automatically - never add implied tags yourself.
 - When writing or checking tag descriptions, fetch_url on a booru wiki \
 (danbooru wiki_pages/<tag>.json, e621 wiki_pages?title=<tag>) grounds the \
@@ -184,6 +188,8 @@ BUILTIN_AGENTS: List[dict] = [
             "add_item_tags",
             "remove_item_tags",
             "create_tags",
+            "update_tag",
+            "delete_tag",
             "update_item",
             "set_item_metadata",
             "set_tag_descriptions",

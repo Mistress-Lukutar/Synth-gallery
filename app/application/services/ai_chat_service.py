@@ -169,6 +169,9 @@ _pending_vision: Dict[str, VisionRequest] = {}
 _pending_confirmations: Dict[str, ToolConfirmation] = {}
 # (conversation_id, tool_name) -> always allowed for this chat session.
 _always_allowed: Set[Tuple[str, str]] = set()
+# Conversation ids where the user approved every following view_images
+# call for this chat session (in-process, like _always_allowed).
+_vision_allowed: Set[str] = set()
 # (conversation_id, tool_call_id) -> {item_id: (mime_type, base64)}
 _turn_images: Dict[Tuple[str, str], Dict[str, tuple]] = {}
 
@@ -368,9 +371,13 @@ class AiChatService:
         return True
 
     def get_messages(
-        self, user_id: int, conversation_id: str, limit: int = 100
+        self, user_id: int, conversation_id: str, limit: Optional[int] = None
     ) -> List[dict]:
         """Return the active branch's messages with version metadata.
+
+        The branch is returned in full by default (``limit=None``) — the
+        LLM replay reads the same uncapped history, so the UI must not
+        hide what the model sees.
 
         User messages carry ``parent_id``, ``sibling_ids`` (the whole
         version group), and ``version``/``version_count`` so the frontend
@@ -623,7 +630,10 @@ class AiChatService:
             lines.extend([
                 "- view_images requires the user's approval; when approved, "
                 "the images are delivered immediately after the tool "
-                "result, in the order of the item ids listed in it. Never "
+                "result, in the order of the item ids listed in it. The "
+                "user may allow all following views for this chat - an "
+                "'Auto-approved' tool result then carries the images "
+                "right away, and no further approval cards appear. Never "
                 "claim to see image content you have not actually been "
                 "shown.",
                 "- If a vision request is denied or expired, you have no "
@@ -659,6 +669,16 @@ class AiChatService:
                 "fully replaces the previous text - read the current one "
                 "with get_tag_info first. Cross-reference related tags "
                 "with [[tag_name]] wiki-links."
+            )
+        if has("update_tag") or has("delete_tag"):
+            lines.append(
+                "- Tag dictionary maintenance: rename, recategorize and "
+                "wire implication edges with ONE update_tag call "
+                "(add_implications/remove_implications take existing tag "
+                "names). Delete tags with delete_tag - mode 'remap' "
+                "merges the usages into a target tag instead of losing "
+                "them; prefer it for synonyms. Both run only after the "
+                "user confirms the call in the chat."
             )
         if has("record_tag_feedback"):
             lines.append(
@@ -826,8 +846,13 @@ class AiChatService:
         conversation_id: str,
         request_id: str,
         approved: bool,
+        always_allow: bool = False,
     ) -> AsyncIterator:
         """Resolve a vision request and continue the paused turn.
+
+        ``always_allow`` (only meaningful with ``approved``) lets every
+        following ``view_images`` call in this conversation run without
+        the approval card for the rest of the chat session.
 
         Raises:
             ConversationNotFoundError: Unknown or foreign conversation.
@@ -837,6 +862,8 @@ class AiChatService:
         self.require_conversation(user_id, conversation_id)
         request = self.check_vision_request(user_id, conversation_id, request_id)
         _pending_vision.pop(request_id, None)
+        if approved and always_allow:
+            _vision_allowed.add(conversation_id)
         self._acquire_slot(user_id)
         try:
             tool_call_id = request.tool_call_id
@@ -1394,6 +1421,58 @@ class AiChatService:
                     content = result
                     is_error = False
                 except VisionRequestSignal as signal:
+                    if conversation_id in _vision_allowed:
+                        # The user allowed every following view for this
+                        # chat: hydrate the images inline and keep the
+                        # batch running — no approval card.
+                        images: Dict[str, tuple] = {}
+                        failed: List[str] = []
+                        for item_id in signal.item_ids:
+                            loaded = await self._load_item_image(item_id, dek)
+                            if loaded is None:
+                                failed.append(item_id)
+                            else:
+                                images[item_id] = loaded
+                        if images:
+                            _turn_images[(conversation_id, call.call_id)] = images
+                        attached = [
+                            item_id
+                            for item_id in signal.item_ids
+                            if item_id in images
+                        ]
+                        content = (
+                            "Auto-approved: the user allowed viewing "
+                            "images for the rest of this chat. "
+                            f"{len(images)} image(s) attached."
+                        )
+                        if attached:
+                            content += (
+                                " Images follow for item ids, in order: "
+                                + ", ".join(attached) + "."
+                            )
+                        if failed:
+                            content += (
+                                " Could not load: " + ", ".join(failed) + "."
+                            )
+                        # Persist exactly like the approved resume path,
+                        # then continue with the remaining calls.
+                        self.chat_repo.add_message(conversation_id, "tool", [{
+                            "type": "tool_result",
+                            "call_id": call.call_id,
+                            "name": call.name,
+                            "content": content,
+                            "images": attached,
+                            "is_error": False,
+                        }])
+                        yield ("tool_result", {
+                            "call_id": call.call_id,
+                            "name": call.name,
+                            "summary": content[:200],
+                            "content": content,
+                            "is_error": False,
+                        })
+                        continue
+
                     request_id = uuid.uuid4().hex
                     _pending_vision[request_id] = VisionRequest(
                         request_id=request_id,

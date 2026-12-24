@@ -61,7 +61,7 @@ from ..ai_memory_service import (
 from ..folder_service import FolderService
 from ..item_service import ItemService
 from ..item_types import is_known_item_type
-from ..tag_service import TagService
+from ..tag_service import TAG_NAME_RE, TagService
 from ..tag_suggestion_service import TagSuggestionService
 from .base import ToolContext, ToolDef, ToolError, VisionRequestSignal
 from .web import FETCH_URL_DEF, WEB_SEARCH_DEF
@@ -530,6 +530,7 @@ def _tool_search_items(args: dict, ctx: ToolContext) -> str:
     if not query:
         raise ToolError("query is required")
     limit = _clamp_int(args.get("limit"), 1, 50, 20)
+    offset = _clamp_int(args.get("offset"), 0, 10**9, 0)
 
     db = create_connection()
     try:
@@ -542,8 +543,11 @@ def _tool_search_items(args: dict, ctx: ToolContext) -> str:
     finally:
         db.close()
 
+    rows = result.get("items", [])
+    total = result.get("total", len(rows))
+    page = rows[offset:offset + limit]
     items = []
-    for row in result.get("items", [])[:limit]:
+    for row in page:
         items.append({
             "id": short_id(row.get("id")),
             "title": row.get("title"),
@@ -553,11 +557,15 @@ def _tool_search_items(args: dict, ctx: ToolContext) -> str:
             "folder_id": short_id(row.get("folder_id")),
             "uploaded_at": str(row.get("uploaded_at")) if row.get("uploaded_at") else None,
         })
-    return json.dumps({
+    response = {
         "items": items,
-        "total": result.get("total", len(items)),
+        "total": total,
+        "offset": offset,
         "note": "tag search; prefix a tag with '-' to exclude",
-    }, ensure_ascii=False)
+    }
+    if offset + len(page) < total:
+        response["next_offset"] = offset + len(page)
+    return json.dumps(response, ensure_ascii=False)
 
 
 async def _tool_grep_library(args: dict, ctx: ToolContext) -> str:
@@ -1879,6 +1887,221 @@ def _tool_set_tag_descriptions(args: dict, ctx: ToolContext) -> str:
     return json.dumps({"updated": updated}, ensure_ascii=False)
 
 
+def _resolve_mutation_tag(db, name) -> dict:
+    """Resolve one tag name to its tag row for a mutating tool."""
+    normalized = _normalize_tag_name(name)
+    if not normalized:
+        raise ToolError("tag name is required")
+    try:
+        entries = _tag_service(db).resolve_tags(
+            [normalized], create_missing=False
+        )
+    except HTTPException as exc:
+        raise _http_to_tool_error(exc)
+    entry = entries[0]
+    if not entry["valid"]:
+        raise ToolError(f"invalid tag name: {entry['input']}")
+    if entry["tag"] is None:
+        raise ToolError(f"unknown tag: {entry['name']}")
+    return entry["tag"]
+
+
+def _resolve_implication_names(db, raw_names, label: str) -> list:
+    """Resolve implication target names to deduped (tag_id, name) pairs.
+
+    All names must resolve to existing tags — implications are never
+    created implicitly.
+    """
+    if not isinstance(raw_names, list) or not raw_names:
+        raise ToolError(f"{label} must be a non-empty array of tag names")
+    names = list(dict.fromkeys(
+        n for n in (_normalize_tag_name(v) for v in raw_names) if n
+    ))
+    if not names:
+        raise ToolError(f"{label} must be a non-empty array of tag names")
+    try:
+        entries = _tag_service(db).resolve_tags(names, create_missing=False)
+    except HTTPException as exc:
+        raise _http_to_tool_error(exc)
+
+    invalid = sorted({e["input"] for e in entries if not e["valid"]})
+    not_found = sorted({
+        e["name"] for e in entries if e["valid"] and e["tag"] is None
+    })
+    if invalid or not_found:
+        parts = []
+        if invalid:
+            parts.append("invalid names: " + ", ".join(invalid))
+        if not_found:
+            parts.append("unknown tags: " + ", ".join(not_found))
+        raise ToolError(f"{label}: " + "; ".join(parts))
+    return [(e["tag"]["id"], e["tag"]["name"]) for e in entries]
+
+
+def _tool_update_tag(args: dict, ctx: ToolContext) -> str:
+    new_name = args.get("new_name")
+    category_id = args.get("category_id")
+    category_ref = args.get("category")
+    add_raw = args.get("add_implications") or []
+    remove_raw = args.get("remove_implications") or []
+
+    if (
+        new_name is None
+        and category_id is None
+        and not category_ref
+        and not add_raw
+        and not remove_raw
+    ):
+        raise ToolError(
+            "nothing to change: provide new_name, category/category_id "
+            "and/or add_implications/remove_implications"
+        )
+
+    db = create_connection()
+    try:
+        tags_repo = TagsRepository(db)
+        tag = _resolve_mutation_tag(db, args.get("name"))
+
+        # Field updates, validated before anything is written.
+        updates: dict = {}
+        if new_name is not None:
+            normalized = _normalize_tag_name(new_name)
+            if not normalized or TAG_NAME_RE.fullmatch(normalized) is None:
+                raise ToolError(f"invalid new tag name: {new_name}")
+            if normalized != tag["name"]:
+                clash = [
+                    t for t in tags_repo.get_by_name(normalized)
+                    if t["id"] != tag["id"]
+                ]
+                if clash:
+                    raise ToolError(f"tag name already taken: {normalized}")
+                updates["name"] = normalized
+
+        if category_id is not None and category_ref:
+            raise ToolError("pass either category_id or category, not both")
+        if category_id is not None or category_ref:
+            if category_id is not None:
+                cat_id = _resolve_category_id(tags_repo, category_id)
+            else:
+                slug = str(category_ref).strip().lower()
+                cat = tags_repo.get_category_by_slug(slug)
+                if cat is None:
+                    matches = [
+                        c for c in tags_repo.get_categories()
+                        if c["name"].lower() == slug
+                    ]
+                    cat = matches[0] if matches else None
+                if cat is None:
+                    raise ToolError(f"tag category '{category_ref}' not found")
+                cat_id = cat["id"]
+            if cat_id != tag["category_id"]:
+                updates["category_id"] = cat_id
+
+        # Implication edges, validated before anything is written.
+        impl_repo = TagImplicationRepository(db)
+        direct = set(
+            impl_repo.get_direct_implications([tag["id"]]).get(tag["id"], [])
+        )
+        to_add: list[tuple] = []
+        already_implied: list[str] = []
+        if add_raw:
+            for tid, tname in _resolve_implication_names(
+                db, add_raw, "add_implications"
+            ):
+                if tid == tag["id"]:
+                    raise ToolError("a tag cannot imply itself")
+                if tid in direct:
+                    already_implied.append(tname)
+                elif tag["id"] in impl_repo.get_transitive_closure({tid}):
+                    raise ToolError(
+                        f"adding '{tag['name']}' -> '{tname}' would create "
+                        "an implication cycle"
+                    )
+                else:
+                    to_add.append((tid, tname))
+        to_remove: list[tuple] = []
+        if remove_raw:
+            for tid, tname in _resolve_implication_names(
+                db, remove_raw, "remove_implications"
+            ):
+                if tid in direct:
+                    to_remove.append((tid, tname))
+
+        # Apply: field updates first, then the implication edges.
+        if updates:
+            try:
+                _tag_service(db).update_tag(tag["id"], **updates)
+            except HTTPException as exc:
+                raise _http_to_tool_error(exc)
+        for tid, tname in to_add:
+            impl_repo.create(tag["id"], tid)
+        for tid, tname in to_remove:
+            impl_repo.delete(tag["id"], tid)
+
+        fresh = tags_repo.get_by_id(tag["id"])
+        renamed = tag["name"] if "name" in updates else None
+        added = [tname for _, tname in to_add]
+        removed = [tname for _, tname in to_remove]
+    finally:
+        db.close()
+
+    result: dict = {
+        "updated": {
+            "id": fresh["id"],
+            "name": fresh["name"],
+            "category": fresh.get("category_name"),
+        }
+    }
+    if renamed:
+        result["updated"]["renamed_from"] = renamed
+    if added:
+        result["implications_added"] = added
+    if already_implied:
+        result["implications_already_existed"] = already_implied
+    if removed:
+        result["implications_removed"] = removed
+    return json.dumps(result, ensure_ascii=False)
+
+
+def _tool_delete_tag(args: dict, ctx: ToolContext) -> str:
+    mode = str(args.get("mode") or "delete")
+    if mode not in ("delete", "remap"):
+        raise ToolError("mode must be 'delete' or 'remap'")
+
+    db = create_connection()
+    try:
+        tag = _resolve_mutation_tag(db, args.get("name"))
+        impl_repo = TagImplicationRepository(db)
+        affected_edges = (
+            len(impl_repo.get_direct_implications([tag["id"]]).get(tag["id"], []))
+            + len(impl_repo.get_implied_by(tag["id"]))
+        )
+        try:
+            if mode == "remap":
+                target_raw = args.get("target")
+                if not target_raw:
+                    raise ToolError(
+                        "mode 'remap' requires target: the tag that "
+                        "replaces this one on all items"
+                    )
+                target = _resolve_mutation_tag(db, target_raw)
+                _tag_service(db).remap_tag(tag["id"], target["id"])
+            else:
+                target = None
+                _tag_service(db).delete_tag(tag["id"])
+        except HTTPException as exc:
+            raise _http_to_tool_error(exc)
+    finally:
+        db.close()
+
+    result = {"deleted": tag["name"], "mode": mode}
+    if mode == "remap":
+        result["target"] = target["name"]
+    if affected_edges:
+        result["implication_edges_removed"] = affected_edges
+    return json.dumps(result, ensure_ascii=False)
+
+
 def _tool_update_item(args: dict, ctx: ToolContext) -> str:
     item_id = str(args.get("item_id") or "").strip()
     title = args.get("title")
@@ -2632,7 +2855,8 @@ def _build_registry() -> dict:
                 "Search the owner's media library by tags. AND between "
                 "words, OR within a word group; prefix a tag with '-' to "
                 "exclude it (e.g. 'fox night -wolf'). Returns media items "
-                "only."
+                "only, paged: pass the previous answer's next_offset to "
+                "walk past the first page."
             ),
             parameters_json_schema={
                 "type": "object",
@@ -2651,6 +2875,15 @@ def _build_registry() -> dict:
                         "maximum": 50,
                         "default": 20,
                         "description": "Maximum items to return.",
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "default": 0,
+                        "description": (
+                            "Skip this many matches (0-based). Page through "
+                            "with the next_offset of the previous answer."
+                        ),
                     },
                 },
                 "required": ["query"],
@@ -3358,6 +3591,119 @@ def _build_registry() -> dict:
                 "required": ["updates"],
             },
             executor=_tool_set_tag_descriptions,
+            category="tags",
+            confirmation="always",
+        ),
+        ToolDef(
+            name="update_tag",
+            description=(
+                "Edit an existing tag's dictionary entry: rename it "
+                "(new_name), move it to another category (category slug/"
+                "name via category, or numeric category_id) and/or manage "
+                "its implication edges - add_implications / "
+                "remove_implications take existing tag names, e.g. "
+                "add_implications=['canine'] makes this tag automatically "
+                "imply 'canine'. The whole call is validated before "
+                "anything is written (unknown targets, taken names and "
+                "cycle attempts are rejected); removing an edge that "
+                "does not exist is reported, not an error. Read the "
+                "current state with get_tag_info first. The call runs "
+                "only after the user confirms it in the chat, so "
+                "announce the exact change first."
+            ),
+            parameters_json_schema={
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Existing tag name to edit.",
+                    },
+                    "new_name": {
+                        "type": "string",
+                        "description": (
+                            "New tag name, normalized like "
+                            "lower_case_with_underscores; must not be "
+                            "taken by another tag."
+                        ),
+                    },
+                    "category": {
+                        "type": "string",
+                        "description": (
+                            "Target category slug or name (as returned "
+                            "by get_tag_info / list_tags)."
+                        ),
+                    },
+                    "category_id": {
+                        "type": "integer",
+                        "description": (
+                            "Target category id - use this or category, "
+                            "not both."
+                        ),
+                    },
+                    "add_implications": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "Tag names this tag should imply (all must "
+                            "exist; no self-implication, no cycles)."
+                        ),
+                    },
+                    "remove_implications": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "Existing implication targets to remove from "
+                            "this tag."
+                        ),
+                    },
+                },
+                "required": ["name"],
+            },
+            executor=_tool_update_tag,
+            category="tags",
+            confirmation="always",
+        ),
+        ToolDef(
+            name="delete_tag",
+            description=(
+                "Delete a tag from the shared dictionary. mode 'delete' "
+                "removes it outright - items keep their other tags but "
+                "lose this one. mode 'remap' first re-points every item "
+                "tagged with it onto the given target tag (promoting the "
+                "target to explicit where needed), then deletes the tag: "
+                "the right choice for synonyms and misspellings, so no "
+                "usage is lost. Implication edges touching the deleted "
+                "tag are removed with it (counted in the answer). The "
+                "call runs only after the user confirms it in the chat, "
+                "so announce the exact tag (and target) first."
+            ),
+            parameters_json_schema={
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Tag to delete.",
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["delete", "remap"],
+                        "default": "delete",
+                        "description": (
+                            "'delete' removes the tag outright; 'remap' "
+                            "moves all its usages to target first."
+                        ),
+                    },
+                    "target": {
+                        "type": "string",
+                        "description": (
+                            "Remap target tag name (required when "
+                            "mode='remap')."
+                        ),
+                    },
+                },
+                "required": ["name"],
+            },
+            executor=_tool_delete_tag,
             category="tags",
             confirmation="always",
         ),

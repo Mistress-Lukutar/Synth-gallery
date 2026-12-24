@@ -979,7 +979,7 @@
         els.visionSlot.addEventListener('click', function (e) {
             var btn = e.target.closest('[data-vision-action]');
             if (btn) {
-                decideVision(btn.dataset.visionAction === 'allow');
+                decideVision(btn.dataset.visionAction);
                 return;
             }
             var confirmBtn = e.target.closest('[data-confirm-action]');
@@ -1603,6 +1603,7 @@
             '  <div class="ai-vision-grid">' + grid + '</div>' +
             '  <div class="ai-vision-actions">' +
             '    <button type="button" class="btn btn-small" data-vision-action="allow">Allow</button>' +
+            '    <button type="button" class="btn btn-small btn-secondary" data-vision-action="always" title="Allow viewing without asking for the rest of this chat">Always allow</button>' +
             '    <button type="button" class="btn btn-small btn-secondary" data-vision-action="deny">Deny</button>' +
             '  </div>' +
             '</div>';
@@ -2265,7 +2266,7 @@
         }
     }
 
-    function decideVision(approved) {
+    function decideVision(action) {
         var pending = state.pendingVision;
         if (!pending || !conversationId) return;
         // The confirmation stream (if still open) is replaced by the
@@ -2273,10 +2274,12 @@
         if (state.streaming && abortController) abortController.abort();
         state = applyChatEvent(state, { type: 'vision_decided' });
         render();
+        var approved = action !== 'deny';
+        var alwaysAllow = action === 'always';
         streamChat(
             '/api/ai/chat/conversations/' + encodeURIComponent(conversationId) +
             '/vision/' + encodeURIComponent(pending.request_id) + '/decision',
-            { approved: !!approved }
+            { approved: approved, always_allow: alwaysAllow }
         );
     }
 
