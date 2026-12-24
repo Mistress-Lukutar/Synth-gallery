@@ -62,7 +62,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             "img-src 'self' blob: data:; "
             "media-src 'self' blob:; "
             "connect-src 'self'; "
-            "font-src 'self'; "
+            "font-src 'self' data:; "
             "frame-ancestors 'none'; "
             "base-uri 'self';"
         )
