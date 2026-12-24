@@ -105,3 +105,26 @@ export function parseNoteLinkHref(
     fragment: url.hash ? decodeSafe(url.hash.slice(1)) : null,
   }
 }
+
+/** Escape a CSS identifier segment for use inside an attribute selector. */
+function escapeIdent(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]/g, (c) => `\\${c}`)
+}
+
+/**
+ * Scroll the element whose id matches the heading slug into view inside
+ * `container` (fragment links of a rendered note). Returns false when there
+ * is nothing to scroll to.
+ */
+export function scrollToFragment(container: Element | null, fragment: string | null): boolean {
+  if (!container || !fragment) return false
+  let target: Element | null
+  try {
+    target = container.querySelector(`[id="${escapeIdent(fragment)}"]`)
+  } catch {
+    return false
+  }
+  if (!target) return false
+  target.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  return true
+}

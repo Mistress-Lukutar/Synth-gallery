@@ -22,6 +22,7 @@ import {
   noteExtension,
   noteLanguageFromName,
   parseNoteLinkHref,
+  scrollToFragment,
   slugifyHeading,
 } from '../../lib/noteHelpers'
 import { enhanceMarkdown, renderMarkdown } from '../../lib/markdown'
@@ -139,24 +140,14 @@ function onContentClick(event: MouseEvent): void {
   if (link.type === 'external') return
   event.preventDefault()
   if (link.type === 'fragment') {
-    scrollToFragment(link.fragment)
+    scrollToNoteFragment(link.fragment)
     return
   }
   emit('navigate', { folderId: link.folderId, photoId: link.photoId, fragment: link.fragment })
 }
 
-function scrollToFragment(fragment: string | null): void {
-  if (!fragment) return
-  const content = contentRef.value
-  if (!content) return
-  let target: Element | null = null
-  try {
-    target = content.querySelector(`[id="${CSS.escape(fragment)}"]`)
-  } catch {
-    return
-  }
-  if (!target) return
-  target.scrollIntoView({ block: 'start', behavior: 'smooth' })
+function scrollToNoteFragment(fragment: string | null): void {
+  scrollToFragment(contentRef.value, fragment)
 }
 
 // --- Editor ----------------------------------------------------------------

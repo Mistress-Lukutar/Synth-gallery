@@ -15,6 +15,7 @@ import {
   type TagListItem,
 } from '../../api/endpoints/tagsAdmin'
 import { searchTags } from '../../api/endpoints/search'
+import { buildRemapConfirm, filterRemapCandidates } from '../../lib/tagAdmin'
 import { useTagsStore } from '../../stores/tags'
 import { useUiStore } from '../../stores/ui'
 
@@ -147,7 +148,7 @@ watch(remapQuery, (query) => {
   remapTimer = setTimeout(async () => {
     try {
       const data = await searchTags(query, 50)
-      remapResults.value = data.tags.filter((t) => t.id !== props.remap?.tagId)
+      remapResults.value = filterRemapCandidates(data.tags, props.remap?.tagId)
     } catch {
       remapResults.value = []
     }
@@ -160,9 +161,7 @@ async function onConfirmRemap(): Promise<void> {
   const isReplace = remap.mode === 'replace'
   const name = remap.name
   const targetName = remapTarget.value.name
-  const msg = isReplace
-    ? `Replace "${name}" with "${targetName}" on all items?`
-    : `Delete "${name}" and remap all its items to "${targetName}"?`
+  const msg = buildRemapConfirm(remap.mode, name, targetName)
   if (!window.confirm(msg)) return
   try {
     if (isReplace) await replaceTag(remap.tagId, remapTarget.value.id)
