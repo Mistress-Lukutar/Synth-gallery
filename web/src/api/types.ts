@@ -26,6 +26,8 @@ export interface Tag {
   name: string
   category_id?: number | null
   usage_count?: number
+  count?: number
+  category_color?: string | null
   [key: string]: unknown
 }
 

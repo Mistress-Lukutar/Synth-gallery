@@ -1,15 +1,21 @@
 <script setup lang="ts">
 /**
  * Folder header: sidebar toggle, title, action buttons (upload/sort/share/
- * edit/create album), selection menu, search container. Visibility rules
- * follow the legacy navigateToFolder/renderFolderContent conditionals.
+ * edit/create album), selection menu with all eight actions, and the search
+ * container with tag autocomplete. Visibility rules follow the legacy
+ * navigateToFolder/renderFolderContent conditionals.
  */
 import { onBeforeUnmount, ref } from 'vue'
-import type { FolderInfo } from '../../api/types'
+import type { FolderInfo, Tag } from '../../api/types'
 import { useAuthStore } from '../../stores/auth'
 import { useGalleryStore, type SortMode } from '../../stores/gallery'
 
-const props = defineProps<{ folder: FolderInfo | null; sortMode: SortMode }>()
+const props = defineProps<{
+  folder: FolderInfo | null
+  sortMode: SortMode
+  title?: string
+  suggestions?: Tag[]
+}>()
 const emit = defineEmits<{
   'toggle-sidebar': []
   'sort-change': [mode: SortMode]
@@ -17,7 +23,16 @@ const emit = defineEmits<{
   share: []
   'edit-folder': []
   'create-album': []
-  'add-folder': []
+  'select-all': []
+  'deselect-all': []
+  'download-selected': []
+  'move-selected': []
+  'copy-selected': []
+  'bulk-tags': []
+  'ask-ai': []
+  'delete-selected': []
+  'pick-suggestion': [tag: string]
+  'clear-suggestions': []
 }>()
 
 const auth = useAuthStore()
@@ -25,6 +40,7 @@ const gallery = useGalleryStore()
 
 const sortMenuOpen = ref(false)
 const sortBtnRef = ref<HTMLElement | null>(null)
+const searchContainerRef = ref<HTMLElement | null>(null)
 
 const canUpload =
   props.folder != null &&
@@ -38,8 +54,16 @@ function onSortOption(mode: SortMode): void {
 }
 
 function onDocumentClick(event: MouseEvent): void {
-  if (sortMenuOpen.value && sortBtnRef.value && !sortBtnRef.value.contains(event.target as Node)) {
+  const target = event.target as Node
+  if (sortMenuOpen.value && sortBtnRef.value && !sortBtnRef.value.contains(target)) {
     sortMenuOpen.value = false
+  }
+  if (
+    props.suggestions?.length &&
+    searchContainerRef.value &&
+    !searchContainerRef.value.contains(target)
+  ) {
+    emit('clear-suggestions')
   }
 }
 
@@ -51,6 +75,10 @@ onBeforeUnmount(() => {
 })
 
 const sortLabel = `Sort: ${props.sortMode === 'taken' ? 'Date Taken' : 'Date Uploaded'}`
+
+function tagColor(tag: Tag): string {
+  return tag.category_color || '#6b7280'
+}
 </script>
 
 <template>
@@ -62,7 +90,7 @@ const sortLabel = `Sort: ${props.sortMode === 'taken' ? 'Date Taken' : 'Date Upl
         </svg>
       </button>
       <div class="folder-title">
-        <h2>Gallery</h2>
+        <h2>{{ title ?? 'Gallery' }}</h2>
       </div>
       <div class="folder-actions">
         <button
@@ -146,12 +174,67 @@ const sortLabel = `Sort: ${props.sortMode === 'taken' ? 'Date Taken' : 'Date Upl
 
         <div class="selection-menu" :class="{ hidden: !gallery.hasSelection }">
           <span id="selection-count">{{ gallery.selectionCount }}</span>
-          <!-- action buttons wired in stage 3b -->
+          <button class="selection-action-btn" title="Select All" type="button" @click="emit('select-all')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" width="18" height="18">
+              <rect x="5" y="5" width="14" height="14" rx="2" stroke-width="2.5" />
+              <rect x="2" y="2" width="14" height="14" rx="2" stroke-dasharray="3 2" stroke-width="1.5" />
+            </svg>
+          </button>
+          <button class="selection-action-btn" title="Deselect All" type="button" @click="emit('deselect-all')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="18" height="18">
+              <line x1="6" y1="6" x2="18" y2="18" />
+              <line x1="18" y1="6" x2="6" y2="18" />
+            </svg>
+          </button>
+          <button class="selection-action-btn" title="Download" type="button" @click="emit('download-selected')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+          </button>
+          <button class="selection-action-btn" title="Move to folder" type="button" @click="emit('move-selected')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+              <polyline points="12 11 12 17" />
+              <polyline points="9 14 12 11 15 14" />
+            </svg>
+          </button>
+          <button class="selection-action-btn" title="Copy to folder" type="button" @click="emit('copy-selected')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            </svg>
+          </button>
+          <button class="selection-action-btn" title="Edit tags" type="button" @click="emit('bulk-tags')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+              <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+              <line x1="7" y1="7" x2="7.01" y2="7" />
+            </svg>
+          </button>
+          <button class="selection-action-btn" title="Ask AI" type="button" @click="emit('ask-ai')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+              <path d="M12 3l1.9 5.7a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-2a2 2 0 0 0 1.3-1.3z" />
+              <path d="M19 3v4" />
+              <path d="M17 5h4" />
+            </svg>
+          </button>
+          <button
+            class="selection-action-btn selection-action-btn--danger"
+            title="Delete"
+            type="button"
+            @click="emit('delete-selected')"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+            </svg>
+          </button>
         </div>
       </div>
     </div>
     <div class="folder-header-right">
-      <div class="search-container">
+      <div class="search-container" ref="searchContainerRef">
         <input
           id="tag-search-input"
           type="text"
@@ -159,6 +242,20 @@ const sortLabel = `Sort: ${props.sortMode === 'taken' ? 'Date Taken' : 'Date Upl
           :value="gallery.searchQuery"
           @input="gallery.searchQuery = ($event.target as HTMLInputElement).value"
         />
+        <div v-if="suggestions?.length" id="tag-suggestions" class="suggestions">
+          <div
+            v-for="tag in suggestions"
+            :key="tag.id"
+            class="suggestion-item"
+            :data-tag="tag.name"
+            :style="{ '--tag-color': tagColor(tag) }"
+            @click="emit('pick-suggestion', tag.name)"
+          >
+            <span class="tag-dot" :style="{ backgroundColor: tagColor(tag) }"></span>
+            <span>{{ tag.name }}</span>
+            <span class="tag-count">{{ tag.count || 0 }}</span>
+          </div>
+        </div>
       </div>
     </div>
   </div>

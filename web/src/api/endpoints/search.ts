@@ -1,13 +1,16 @@
 /** Tag search and library search endpoints. */
 import { apiGet } from '../client'
-import type { Tag } from '../types'
+import type { GalleryCard, Tag } from '../types'
+
+/** Search-mode album entries carry the ids that matched the query. */
+export type SearchResultCard = GalleryCard & { matching_item_ids?: string[] }
 
 export interface SearchResult {
-  items: Record<string, unknown>[]
+  items: SearchResultCard[]
   include: string[]
   exclude: string[]
   total: number
-  albums?: Record<string, unknown>[]
+  albums?: SearchResultCard[]
 }
 
 export function searchTags(

@@ -1,13 +1,16 @@
 <script setup lang="ts">
 /**
  * Gallery shell: sidebar + folder header + subfolders + masonry grid.
- * URL contract: /?folder_id=N (deep links photo_id/album_id arrive with the
- * lightbox/album stages; ?view=tags with the tags stage).
+ * URL contract: /?folder_id=N[&q=<search>]; deep links photo_id/album_id
+ * arrive with the lightbox/album stages, ?view=tags with the tags stage.
  */
-import { computed, onMounted, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { apiSend } from '../api/client'
 import { getInitialFolder } from '../api/endpoints/folders'
-import type { GalleryCard } from '../api/types'
+import { searchItems, searchTags } from '../api/endpoints/search'
+import type { GalleryCard, Tag } from '../api/types'
+import { applySuggestionToInput, parseSearchQuery } from '../lib/searchQuery'
 import FolderHeader from '../components/gallery/FolderHeader.vue'
 import MasonryGrid from '../components/gallery/MasonryGrid.vue'
 import AppSidebar from '../components/layout/AppSidebar.vue'
@@ -23,11 +26,21 @@ const ui = useUiStore()
 
 const folder = computed(() => gallery.content?.folder ?? null)
 const subfolders = computed(() => gallery.content?.subfolders ?? [])
-const cards = computed(() => gallery.content?.items ?? [])
+const displayedCards = computed(() => gallery.searchResults ?? gallery.content?.items ?? [])
 const tagsViewRequested = computed(() => route.query.view === 'tags')
+const headerTitle = computed(() =>
+  gallery.isSearchActive ? `Search: "${gallery.searchQuery.trim()}"` : 'Gallery',
+)
+
+const suggestions = ref<Tag[]>([])
+let suggestTimer: ReturnType<typeof setTimeout> | undefined
+let searchTimer: ReturnType<typeof setTimeout> | undefined
 
 async function navigateTo(folderId: number, mode: 'push' | 'replace'): Promise<void> {
   gallery.clearSelection()
+  gallery.clearSearch()
+  gallery.searchQuery = ''
+  suggestions.value = []
   await gallery.loadContent(folderId)
   folders.setActive(folderId)
   const query = { folder_id: String(folderId) }
@@ -46,9 +59,54 @@ async function goDefault(): Promise<void> {
   }
 }
 
-onMounted(() => {
-  void folders.load()
-})
+async function performSearch(query: string): Promise<void> {
+  gallery.clearSelection()
+  if (!gallery.folderId) return
+  const data = await searchItems(query, gallery.folderId, gallery.sortMode)
+  gallery.searchResults = data.items
+}
+
+async function loadSuggestions(query: string): Promise<void> {
+  const { isNegative, searchWord } = parseSearchQuery(query)
+  if (searchWord.length < 2) return
+  const { tags } = await searchTags(searchWord, 50, gallery.folderId)
+  suggestions.value = tags
+  void isNegative // the negative marker is re-parsed at pick time
+}
+
+function onSuggestPick(tag: string): void {
+  const { isNegative } = parseSearchQuery(gallery.searchQuery)
+  gallery.searchQuery = applySuggestionToInput(gallery.searchQuery, tag.toLowerCase(), isNegative)
+  suggestions.value = []
+}
+
+watch(
+  () => gallery.searchQuery,
+  (raw) => {
+    const query = raw.trim()
+    clearTimeout(suggestTimer)
+    clearTimeout(searchTimer)
+
+    // Mirror the query into the URL (legacy replaceState with q param).
+    const nextQuery = { ...route.query }
+    if (query) nextQuery.q = query
+    else delete nextQuery.q
+    void router.replace({ path: '/', query: nextQuery })
+
+    if (!query) {
+      suggestions.value = []
+      gallery.clearSearch()
+      if (gallery.folderId) void navigateTo(gallery.folderId, 'replace')
+      return
+    }
+    if (query.length >= 2) {
+      suggestTimer = setTimeout(() => void loadSuggestions(query), 150)
+    } else {
+      suggestions.value = []
+    }
+    searchTimer = setTimeout(() => void performSearch(query), 300)
+  },
+)
 
 watch(
   () => route.query.folder_id,
@@ -65,13 +123,31 @@ watch(
   { immediate: true },
 )
 
+onMounted(() => {
+  void folders.load()
+  // Deep-linked search: ?q= seeds the input (the watcher runs the search).
+  const q = route.query.q
+  if (typeof q === 'string' && q) gallery.searchQuery = q
+})
+
 function onOpenItem(card: GalleryCard): void {
+  // While anything is selected, clicks toggle selection instead of opening.
+  if (gallery.hasSelection) {
+    gallery.toggleCardSelection(card)
+    return
+  }
   // Lightbox arrives in stage 4.
   void card
 }
 
-function onToggleSelect(card: GalleryCard): void {
-  if (card.type === 'item') gallery.toggleItemSelection(card.id)
+async function deleteSelected(): Promise<void> {
+  const ids = [...gallery.selectedItems]
+  if (!ids.length) return
+  if (!window.confirm(`Delete ${ids.length} selected item(s)?`)) return
+  for (const id of ids) {
+    await apiSend(`/api/items/${id}`, 'DELETE')
+  }
+  if (gallery.folderId) await navigateTo(gallery.folderId, 'replace')
 }
 </script>
 
@@ -89,12 +165,24 @@ function onToggleSelect(card: GalleryCard): void {
         <FolderHeader
           :folder="folder"
           :sort-mode="gallery.sortMode"
+          :title="headerTitle"
+          :suggestions="suggestions"
           @toggle-sidebar="ui.toggleSidebar()"
           @sort-change="(mode) => gallery.folderId != null && gallery.applySort(gallery.folderId, mode)"
           @upload="() => undefined"
           @share="() => undefined"
           @edit-folder="() => undefined"
           @create-album="() => undefined"
+          @select-all="gallery.selectAllCards(displayedCards)"
+          @deselect-all="gallery.clearSelection()"
+          @download-selected="() => undefined"
+          @move-selected="() => undefined"
+          @copy-selected="() => undefined"
+          @bulk-tags="() => undefined"
+          @ask-ai="() => undefined"
+          @delete-selected="deleteSelected"
+          @pick-suggestion="onSuggestPick"
+          @clear-suggestions="suggestions = []"
         />
 
         <div v-if="tagsViewRequested" class="view-stub">Tags view — stage 7</div>
@@ -120,11 +208,11 @@ function onToggleSelect(card: GalleryCard): void {
           </div>
 
           <MasonryGrid
-            v-if="cards.length"
-            :cards="cards"
+            v-if="displayedCards.length"
+            :cards="displayedCards"
             :sort-mode="gallery.sortMode"
             @open="onOpenItem"
-            @toggle-select="onToggleSelect"
+            @toggle-select="gallery.toggleCardSelection"
           />
           <div v-else-if="!subfolders.length" class="empty-state">
             <p>No photos yet</p>

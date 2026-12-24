@@ -11,6 +11,7 @@ import {
   sortCardsByDate,
   type SortMode,
 } from '../../composables/useMasonry'
+import { useGalleryStore } from '../../stores/gallery'
 import GalleryItemCard from './GalleryItemCard.vue'
 
 const props = defineProps<{ cards: GalleryCard[]; sortMode: SortMode }>()
@@ -19,9 +20,17 @@ const emit = defineEmits<{
   'toggle-select': [card: GalleryCard]
 }>()
 
+const gallery = useGalleryStore()
+
 const containerRef = ref<HTMLElement | null>(null)
 const width = ref(800)
 const naturalSizes = ref(new Map<string, { width: number; height: number }>())
+
+function isSelected(card: GalleryCard): boolean {
+  return card.type === 'album'
+    ? gallery.selectedAlbums.has(card.id)
+    : gallery.selectedItems.has(card.id)
+}
 
 const sorted = computed(() => sortCardsByDate(props.cards, props.sortMode))
 const columnCount = computed(() => getColumnCountForWidth(width.value))
@@ -60,12 +69,13 @@ function onNaturalSize(id: string, w: number, h: number): void {
 </script>
 
 <template>
-  <div ref="containerRef" class="gallery">
+  <div ref="containerRef" class="gallery" :class="{ 'selection-active': gallery.hasSelection }">
     <div v-for="(column, ci) in columns" :key="ci" class="gallery-column">
       <GalleryItemCard
         v-for="index in column"
         :key="sorted[index].type === 'album' ? `album-${sorted[index].id}` : sorted[index].id"
         :card="sorted[index]"
+        :selected="isSelected(sorted[index])"
         @open="emit('open', $event)"
         @toggle-select="emit('toggle-select', $event)"
         @natural-size="onNaturalSize"
