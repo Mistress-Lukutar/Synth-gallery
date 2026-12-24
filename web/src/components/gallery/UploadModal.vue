@@ -4,7 +4,9 @@
  * album, folder (webkitdirectory) mode, progress bar and cancel.
  */
 import { computed, ref } from 'vue'
+import { deleteItem } from '../../api/endpoints/items'
 import { uploadAlbum, uploadBulk, uploadFiles } from '../../api/endpoints/uploads'
+import { useBackStack } from '../../composables/useBackStack'
 
 const props = defineProps<{ open: boolean; folderId: string | null }>()
 const emit = defineEmits<{ close: []; uploaded: [] }>()
@@ -23,7 +25,11 @@ const uploading = ref(false)
 const progress = ref(0)
 const progressText = ref('')
 const error = ref('')
+/** Item ids that already landed — deleted when the upload is cancelled. */
+const uploadedIds = ref<string[]>([])
 let abortController: AbortController | null = null
+/** True while a close aborted an in-flight submit (suppresses stale errors). */
+let closeRequested = false
 
 const fileInput = ref<HTMLInputElement | null>(null)
 const folderInput = ref<HTMLInputElement | null>(null)
@@ -54,21 +60,61 @@ function removeFile(index: number): void {
   files.value.splice(index, 1)
 }
 
-function close(): void {
-  if (uploading.value) return
+function trackItem(item: { id?: string }): void {
+  if (item.id) uploadedIds.value.push(item.id)
+}
+
+/** Delete every item that already landed (legacy cancel-cleanup). */
+async function cleanupUploads(): Promise<void> {
+  const ids = uploadedIds.value
+  uploadedIds.value = []
+  if (!ids.length) return
+  progressText.value = 'Cleaning up...'
+  for (const id of ids) {
+    try {
+      await deleteItem(id)
+    } catch {
+      // Best-effort, same as legacy: log and move on to the next id.
+      console.error(`Failed to delete uploaded item ${id}`)
+    }
+  }
+}
+
+function resetForm(): void {
+  closeRequested = false
   files.value = []
   folderPaths.value = []
   asAlbum.value = false
   albumName.value = ''
   error.value = ''
+  uploadedIds.value = []
+}
+
+function close(): void {
+  if (uploading.value) {
+    // Legacy parity: closing aborts the in-flight upload and deletes
+    // everything that already landed.
+    closeRequested = true
+    abortController?.abort()
+    void cleanupUploads().finally(() => {
+      resetForm()
+      emit('close')
+    })
+    return
+  }
+  resetForm()
   emit('close')
 }
+
+useBackStack(computed(() => props.open), 'upload-modal', close)
 
 async function submit(): Promise<void> {
   if (!props.folderId || !files.value.length || uploading.value) return
   uploading.value = true
+  closeRequested = false
   error.value = ''
   progress.value = 0
+  uploadedIds.value = []
   abortController = new AbortController()
   const totalBytes = files.value.reduce((sum, f) => sum + f.size, 0)
   let doneBytes = 0
@@ -86,6 +132,7 @@ async function submit(): Promise<void> {
         onProgress,
         abortController.signal,
         jxl,
+        trackItem,
       )
     } else if (folderPaths.value.length) {
       await uploadBulk(
@@ -95,15 +142,28 @@ async function submit(): Promise<void> {
         onProgress,
         abortController.signal,
         jxl,
+        trackItem,
       )
     } else {
-      await uploadFiles(props.folderId, files.value, onProgress, abortController.signal, jxl)
+      await uploadFiles(
+        props.folderId,
+        files.value,
+        onProgress,
+        abortController.signal,
+        jxl,
+        trackItem,
+      )
     }
+    // Success: the items stay — never clean them up on close.
+    uploadedIds.value = []
     progress.value = 100
     emit('uploaded')
     close()
   } catch (e) {
+    if (closeRequested) return // close() already cleaned up and is closing
     if ((e as DOMException)?.name === 'AbortError') {
+      // Cancel: remove whatever already landed, then offer a retry.
+      await cleanupUploads()
       error.value = 'Upload cancelled'
     } else {
       error.value = e instanceof Error ? e.message : 'Upload failed'

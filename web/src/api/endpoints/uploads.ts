@@ -9,6 +9,8 @@ export interface UploadResult {
 }
 
 type ProgressFn = (loadedBytes: number, totalBytes: number) => void
+/** Called per uploaded item as responses land (cancel-cleanup tracking). */
+type ItemFn = (item: UploadResult) => void
 
 async function parseUpload(response: Response): Promise<UploadResult[]> {
   if (!response.ok) {
@@ -47,6 +49,7 @@ export async function uploadFiles(
   onProgress: ProgressFn,
   signal?: AbortSignal,
   jxl: JxlUploadOptions = {},
+  onItem?: ItemFn,
 ): Promise<UploadResult[]> {
   const results: UploadResult[] = []
   for (const file of files) {
@@ -55,7 +58,9 @@ export async function uploadFiles(
     form.set('folder_id', folderId)
     jxlFields(form, jxl)
     const response = await uploadWithProgress('/api/uploads', form, onProgress, signal)
-    results.push(...(await parseUpload(response)))
+    const items = await parseUpload(response)
+    results.push(...items)
+    for (const item of items) onItem?.(item)
   }
   return results
 }
@@ -67,6 +72,7 @@ export async function uploadAlbum(
   onProgress: ProgressFn,
   signal?: AbortSignal,
   jxl: JxlUploadOptions = {},
+  onItem?: ItemFn,
 ): Promise<unknown> {
   const form = new FormData()
   for (const file of files) form.append('files', file)
@@ -74,7 +80,9 @@ export async function uploadAlbum(
   form.set('album_name', albumName)
   jxlFields(form, jxl)
   const response = await uploadWithProgress('/upload-album', form, onProgress, signal)
-  return parseUpload(response)
+  const items = await parseUpload(response)
+  for (const item of items) onItem?.(item)
+  return items
 }
 
 export async function uploadBulk(
@@ -84,6 +92,7 @@ export async function uploadBulk(
   onProgress: ProgressFn,
   signal?: AbortSignal,
   jxl: JxlUploadOptions = {},
+  onItem?: ItemFn,
 ): Promise<UploadResult[]> {
   const form = new FormData()
   for (const file of files) form.append('files', file)
@@ -91,7 +100,9 @@ export async function uploadBulk(
   form.set('folder_id', folderId)
   jxlFields(form, jxl)
   const response = await uploadWithProgress('/upload-bulk', form, onProgress, signal)
-  return parseUpload(response)
+  const items = await parseUpload(response)
+  for (const item of items) onItem?.(item)
+  return items
 }
 
 export interface DownloadOptions {
