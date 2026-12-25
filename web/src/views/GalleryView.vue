@@ -180,12 +180,13 @@ async function openAlbumFromCard(card: GalleryCard): Promise<void> {
   try {
     const album = await getAlbum(card.id)
     lightbox.openAlbum(album, matching)
-    // Mirror the legacy photo_id pushState so the URL stays deep-linkable.
+    // Mirror the legacy pushState so the URL stays deep-linkable.
     const allowed = matching?.length ? new Set(matching) : null
     const first = album.items.find((it) => !allowed || allowed.has(it.id))
     const query = { ...route.query }
-    if (first) query.photo_id = first.id
-    else delete query.photo_id
+    delete query.photo_id
+    if (first) query.item_id = first.id
+    else delete query.item_id
     await router.replace({ path: '/', query })
   } catch {
     // Album load failure keeps the gallery as-is (legacy console.error).
@@ -220,24 +221,43 @@ async function onNoteNavigate(target: {
   if (target.photoId) {
     const query = { ...route.query }
     if (target.folderId) query.folder_id = target.folderId
-    query.photo_id = target.photoId
+    query.item_id = target.photoId
     await router.push({ path: '/', query })
   }
 }
 
-// Deep link: /?folder_id=X&photo_id=Y (or photo_id alone) opens the lightbox.
-// Album members are excluded from the folder listing, so resolve them through
-// the item record (folder + album membership) instead of searching the grid.
+/**
+ * Deep-link folder context: load the photo's folder behind the lightbox and
+ * keep the item id in the URL so the link stays copyable.
+ */
+async function applyDeepLinkFolder(folderId: string, itemId: string): Promise<void> {
+  if (folderId === gallery.folderId && gallery.content) return
+  await gallery.loadContent(folderId)
+  folders.setActive(folderId)
+  await router.replace({ path: '/', query: { folder_id: folderId, item_id: itemId } })
+}
+
+// Deep link: /?item_id=Y (or folder_id+item_id; legacy photo_id accepted)
+// opens the lightbox. Album members are excluded from the folder listing, so
+// resolve them through the item record (folder + album membership).
 let deepLinkTried: string | null = null
 watch(
-  () => [route.query.photo_id, gallery.content] as const,
-  async ([photoId, content]) => {
-    if (typeof photoId !== 'string' || !photoId) {
+  () => [route.query.item_id ?? route.query.photo_id, gallery.content] as const,
+  async ([rawId, content]) => {
+    const itemId = typeof rawId === 'string' ? rawId : null
+    if (!itemId) {
+      deepLinkTried = null
+      return
+    }
+    // The sync watcher echoes the current lightbox id into the URL; acting on
+    // it would re-open the album mid-navigation and out-of-order getAlbum
+    // responses would snap the view back to the photo navigation started at.
+    if (lightbox.open && lightbox.current?.id === itemId) {
       deepLinkTried = null
       return
     }
     if (content) {
-      const card = content.items.find((c) => c.type === 'item' && c.id === photoId)
+      const card = content.items.find((c) => c.type === 'item' && c.id === itemId)
       if (card) {
         deepLinkTried = null
         if (isMediaCard(card)) lightbox.openWith(card, mediaNavOrder.value)
@@ -245,20 +265,22 @@ watch(
         return
       }
     }
-    if (deepLinkTried === photoId) return
-    deepLinkTried = photoId
+    if (deepLinkTried === itemId) return
+    deepLinkTried = itemId
     try {
-      const record = await getItemRecord(photoId)
+      const record = await getItemRecord(itemId)
       if (record.albums?.length) {
-        // Open the album in full, at the linked member: bars keep the real
-        // count/position instead of collapsing to a single-item album.
+        // Album in full, at the linked member: bars keep the real count and
+        // position; the photo's folder stays open behind the lightbox.
+        await applyDeepLinkFolder(record.folder_id, itemId)
         const album = await getAlbum(record.albums[0].id)
-        lightbox.openAlbum(album, null, photoId)
+        lightbox.openAlbum(album, null, itemId)
         return
       }
-      if (record.folder_id && record.folder_id !== gallery.folderId) {
-        // The content watcher re-fires once the resolved folder loads.
-        await navigateTo(record.folder_id, 'replace')
+      if (record.folder_id) {
+        // The content watcher re-fires once the resolved folder loads and
+        // finds the card at top level.
+        await applyDeepLinkFolder(record.folder_id, itemId)
       }
     } catch {
       // Unresolvable link — leave the folder view as-is.
@@ -266,13 +288,16 @@ watch(
   },
 )
 
-// Keep ?photo_id= in sync while the lightbox navigates (legacy pushState).
+// Keep ?item_id= in sync while the lightbox navigates (legacy pushState).
 watch(
   () => [lightbox.open, lightbox.current?.id] as const,
   ([isOpen, currentId]) => {
     if (!isOpen || typeof currentId !== 'string') return
-    if (route.query.photo_id === currentId) return
-    void router.replace({ path: '/', query: { ...route.query, photo_id: currentId } })
+    if (route.query.item_id === currentId) return
+    const query = { ...route.query }
+    delete query.photo_id
+    query.item_id = currentId
+    void router.replace({ path: '/', query })
   },
 )
 

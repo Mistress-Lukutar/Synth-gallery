@@ -101,7 +101,7 @@ export function parseNoteLinkHref(
   return {
     type: 'internal',
     folderId: url.searchParams.get('folder_id'),
-    photoId: url.searchParams.get('photo_id'),
+    photoId: url.searchParams.get('item_id') ?? url.searchParams.get('photo_id'),
     fragment: url.hash ? decodeSafe(url.hash.slice(1)) : null,
   }
 }
