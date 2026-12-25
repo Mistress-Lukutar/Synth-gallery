@@ -18,6 +18,8 @@ export interface Folder {
   item_count?: number
   share_status?: string
   permission?: string
+  /** Manual sidebar order (drag & drop); 0 = alphabetical among zeros. */
+  sort_order?: number
   [key: string]: unknown
 }
 

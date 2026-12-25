@@ -22,6 +22,7 @@ function buildTree(flat: Folder[]): FolderTreeNode[] {
     else roots.push(node)
   }
   const sortByName = (a: FolderTreeNode, b: FolderTreeNode) =>
+    (a.sort_order ?? 0) - (b.sort_order ?? 0) ||
     a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
   const sortRec = (nodes: FolderTreeNode[]) => {
     nodes.sort(sortByName)

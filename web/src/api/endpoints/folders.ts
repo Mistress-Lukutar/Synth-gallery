@@ -27,8 +27,15 @@ export function deleteFolder(folderId: string): Promise<{ status: string }> {
   return apiSend<{ status: string }>(`/api/folders/${folderId}`, 'DELETE')
 }
 
-export function moveFolder(folderId: string, parent_id: string | null): Promise<{ status: string }> {
-  return apiSend<{ status: string }>(`/api/folders/${folderId}/move`, 'PUT', { parent_id })
+export function moveFolder(
+  folderId: string,
+  parent_id: string | null,
+  sort_order?: number,
+): Promise<{ status: string }> {
+  return apiSend<{ status: string }>(`/api/folders/${folderId}/move`, 'PUT', {
+    parent_id,
+    sort_order: sort_order ?? null,
+  })
 }
 
 export function getDefaultFolder(): Promise<{ default_folder_id: string | null }> {
