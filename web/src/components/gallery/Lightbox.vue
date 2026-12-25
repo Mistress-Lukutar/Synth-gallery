@@ -125,9 +125,8 @@ async function copyLink(): Promise<void> {
   const card = lightbox.current
   if (!card) return
   const base = window.__SYNTH_BASE_URL__ ?? '/'
+  // Shortened deep link: the SPA resolves folder/album from the item itself.
   const params = new URLSearchParams({ photo_id: String(card.id) })
-  const folderId = new URLSearchParams(location.search).get('folder_id')
-  if (folderId) params.set('folder_id', folderId)
   const url = `${location.origin}${base}?${params.toString()}`
   try {
     await navigator.clipboard.writeText(url)

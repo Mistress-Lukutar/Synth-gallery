@@ -47,6 +47,8 @@ export interface ItemRecord {
   content_type: string | null
   folder_id: string
   cover_item_id?: string | null
+  /** Albums containing the item (deep-link resolution). */
+  album_ids?: string[]
   can_edit: boolean
   [key: string]: unknown
 }

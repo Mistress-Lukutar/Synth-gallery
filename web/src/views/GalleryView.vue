@@ -8,6 +8,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiSend } from '../api/client'
 import { getAlbum } from '../api/endpoints/albums'
+import { getItemRecord } from '../api/endpoints/items'
 import { getInitialFolder } from '../api/endpoints/folders'
 import { searchItems, searchTags, type SearchResultCard } from '../api/endpoints/search'
 import type { GalleryCard, ItemCardItem, Tag } from '../api/types'
@@ -224,15 +225,42 @@ async function onNoteNavigate(target: {
   }
 }
 
-// Deep link: /?folder_id=X&photo_id=Y opens the lightbox after content load.
+// Deep link: /?folder_id=X&photo_id=Y (or photo_id alone) opens the lightbox.
+// Album members are excluded from the folder listing, so resolve them through
+// the item record (folder + album membership) instead of searching the grid.
+let deepLinkTried: string | null = null
 watch(
   () => [route.query.photo_id, gallery.content] as const,
-  ([photoId, content]) => {
-    if (typeof photoId !== 'string' || !photoId || !content) return
-    const card = content.items.find((c) => c.type === 'item' && c.id === photoId)
-    if (!card) return
-    if (isMediaCard(card)) lightbox.openWith(card, mediaNavOrder.value)
-    else if (isNoteCard(card)) lightbox.openWith(card, [card])
+  async ([photoId, content]) => {
+    if (typeof photoId !== 'string' || !photoId) {
+      deepLinkTried = null
+      return
+    }
+    if (content) {
+      const card = content.items.find((c) => c.type === 'item' && c.id === photoId)
+      if (card) {
+        deepLinkTried = null
+        if (isMediaCard(card)) lightbox.openWith(card, mediaNavOrder.value)
+        else if (isNoteCard(card)) lightbox.openWith(card, [card])
+        return
+      }
+    }
+    if (deepLinkTried === photoId) return
+    deepLinkTried = photoId
+    try {
+      const record = await getItemRecord(photoId)
+      if (record.album_ids?.length) {
+        const album = await getAlbum(record.album_ids[0])
+        lightbox.openAlbum(album, [photoId])
+        return
+      }
+      if (record.folder_id && record.folder_id !== gallery.folderId) {
+        // The content watcher re-fires once the resolved folder loads.
+        await navigateTo(record.folder_id, 'replace')
+      }
+    } catch {
+      // Unresolvable link — leave the folder view as-is.
+    }
   },
 )
 
