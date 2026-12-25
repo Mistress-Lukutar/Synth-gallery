@@ -31,6 +31,8 @@ const imgFallbackTried = ref(false)
 const videoFailed = ref(false)
 /** Full image decoded — the thumbnail preview hides underneath it. */
 const fullLoaded = ref(false)
+/** Preview decoded — the loading spinner hides and the preview shows. */
+const previewLoaded = ref(false)
 const noteReader = ref<InstanceType<typeof NoteReader> | null>(null)
 let dragState: { x: number; y: number } | null = null
 
@@ -41,6 +43,7 @@ watch(
     imgFallbackTried.value = false
     videoFailed.value = false
     fullLoaded.value = false
+    previewLoaded.value = false
   },
   { immediate: true },
 )
@@ -285,15 +288,24 @@ const mediaStyle = () => ({
           :class="{ zoomed: lightbox.zoom.scale > 1 }"
           :style="mediaStyle()"
         >
-          <!-- Legacy progressive load: cached thumbnail shows immediately,
-               the full image swaps in on top once decoded. -->
+          <!-- Legacy progressive load: spinner until the cached thumbnail is
+               fully decoded, then the preview, then the full image on top. -->
+          <div
+            v-if="item.media_type !== 'video' && !previewLoaded"
+            class="lightbox-loading"
+            aria-hidden="true"
+          >
+            <span class="lightbox-loading-spinner"></span>
+          </div>
           <img
             v-if="item.media_type !== 'video'"
             class="lightbox-image lightbox-preview"
             :src="apiUrl(`/files/${item.id}/thumbnail`)"
             alt=""
             aria-hidden="true"
-            v-show="!fullLoaded"
+            v-show="previewLoaded"
+            @load="previewLoaded = true"
+            @error="previewLoaded = true"
           />
           <video
             v-if="item.media_type === 'video'"
@@ -355,6 +367,32 @@ const mediaStyle = () => ({
   position: absolute;
   inset: 0;
   z-index: 0;
+}
+
+/* Loading spinner shown until the preview is fully decoded. */
+.lightbox-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.lightbox-loading-spinner {
+  width: 42px;
+  height: 42px;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: lightbox-spin 0.8s linear infinite;
+}
+
+@keyframes lightbox-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .lightbox-media {
