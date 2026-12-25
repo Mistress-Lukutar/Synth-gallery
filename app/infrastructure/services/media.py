@@ -1,37 +1,23 @@
 '''
 File:   media.py
-Brief:  Image processing helpers (thumbnail generation, dimensions).
+Brief:  Image processing helpers (thumbnail generation via ffmpeg, dimensions).
         Video handling is delegated to :mod:`app.infrastructure.services.ffmpeg`.
 Author: Mistress-Lukutar
-Date:   2026-07-21
+Date:   2026-12-25
 '''
 from __future__ import annotations
 
+import subprocess
+import tempfile
 from io import BytesIO
 from pathlib import Path
 from typing import Optional, Tuple
 
-from PIL import Image, ImageOps
+from PIL import Image
 
 from ...config import ALLOWED_VIDEO_TYPES
-from .jxl import decode_jxl, get_jxl_dimensions
-
-
-def create_thumbnail(
-    source_path: Path,
-    thumb_path: Path,
-    size: tuple[int, int] = (400, 400),
-) -> None:
-    '''Create an image thumbnail from a source file path.
-
-    Applies EXIF orientation and converts paletted/RGBA inputs to RGB.
-    '''
-    with Image.open(source_path) as img:
-        img = ImageOps.exif_transpose(img)
-        img.thumbnail(size, Image.Resampling.LANCZOS)
-        if img.mode in ('RGBA', 'P'):
-            img = img.convert('RGB')
-        img.save(thumb_path, 'JPEG', quality=85)
+from .ffmpeg import _get_ffmpeg_binary
+from .jxl import get_jxl_dimensions
 
 
 def get_media_type(content_type: str) -> str:
@@ -41,35 +27,63 @@ def get_media_type(content_type: str) -> str:
     return 'image'
 
 
-def create_thumbnail_bytes(
-    image_data: bytes,
-    size: tuple[int, int] = (400, 400),
-) -> tuple[bytes, int, int]:
-    '''Create an AVIF thumbnail from image bytes.
+# ffmpeg still-image AVIF encoders, best first (svt-av1 is ~3x faster than
+# libaom at equal size; libaom is the fallback for builds without svt).
+_THUMB_ENCODERS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ('libsvtav1', ('-crf', '36', '-preset', '8')),
+    ('libaom-av1', ('-crf', '30',)),
+)
+_thumb_encoder: Optional[str] = None
 
-    Falls back to JXL decoding via djxl when Pillow cannot open the input.
+
+def create_thumbnail_file(
+    source_path: Path,
+    size: int = 400,
+) -> Tuple[bytes, int, int]:
+    '''Create an AVIF thumbnail via ffmpeg (child process, GIL-free).
+
+    Runs ffmpeg as a subprocess so thumbnail generation scales across cores
+    in worker threads and never blocks the event loop. Aspect ratio is kept
+    (the result fits inside size×size), animated sources contribute their
+    first frame and EXIF orientation is applied by ffmpeg's autorotate.
 
     Returns:
-        Tuple of (avif_bytes, width, height).
+        Tuple of (avif_bytes, width, height); raises on failure so callers
+        can treat thumbnails as best-effort.
     '''
-    try:
-        img = Image.open(BytesIO(image_data))
-    except Exception:
-        image_data = decode_jxl(image_data)
-        img = Image.open(BytesIO(image_data))
+    global _thumb_encoder
+    binary = _get_ffmpeg_binary('ffmpeg')
+    if binary is None:
+        raise RuntimeError('ffmpeg is not available for thumbnail generation')
 
-    with img:
-        img = ImageOps.exif_transpose(img)
-        img.thumbnail(size, Image.Resampling.LANCZOS)
-        if img.mode in ('RGBA', 'P'):
-            img = img.convert('RGB')
-        thumb_width, thumb_height = img.size
-        output = BytesIO()
-        # AVIF q60: ~42% smaller than the old JPEG q85 at equal PSNR
-        # (benchmarked 2026-12-25 on JXL sources); target devices all
-        # decode AVIF still images.
-        img.save(output, 'AVIF', quality=60)
-        return output.getvalue(), thumb_width, thumb_height
+    encoders = (
+        ((_thumb_encoder, ()),) if _thumb_encoder else _THUMB_ENCODERS
+    )
+    last_error = ''
+    for encoder, extra in encoders:
+        with tempfile.NamedTemporaryFile(suffix='.avif', delete=False) as tmp:
+            out_path = Path(tmp.name)
+        proc = subprocess.run(
+            [str(binary), '-hide_banner', '-loglevel', 'error', '-y',
+             '-i', str(source_path),
+             '-vf', f'scale={size}:{size}:force_original_aspect_ratio=decrease:flags=lanczos',
+             '-frames:v', '1', '-an', '-pix_fmt', 'yuv420p',
+             '-f', 'avif', '-c:v', encoder, *extra, str(out_path)],
+            capture_output=True, text=True, encoding='utf-8',
+            errors='ignore', timeout=120,
+        )
+        if proc.returncode != 0:
+            out_path.unlink(missing_ok=True)
+            last_error = (proc.stderr or '')[-400:]
+            if 'Unknown encoder' in last_error:
+                continue  # try the next encoder
+            raise RuntimeError(f'ffmpeg thumbnail failed: {last_error}')
+        data = out_path.read_bytes()
+        out_path.unlink(missing_ok=True)
+        _thumb_encoder = encoder
+        dims = get_image_dimensions(data)
+        return data, (dims[0] if dims else size), (dims[1] if dims else size)
+    raise RuntimeError(f'ffmpeg thumbnail failed: {last_error}')
 
 
 def get_image_dimensions(image_data: bytes) -> Optional[Tuple[int, int]]:

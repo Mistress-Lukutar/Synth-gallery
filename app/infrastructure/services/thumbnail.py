@@ -4,7 +4,6 @@ Brief:  Thumbnail management service - regeneration, cleanup, statistics.
 Author: Mistress-Lukutar
 Date:   2026-07-24
 '''
-import io
 import os
 import tempfile
 from pathlib import Path
@@ -12,20 +11,12 @@ from typing import BinaryIO
 
 from .encryption import EncryptionService, dek_cache
 from .ffmpeg import extract_video_thumbnail_bytes
-from .media import create_thumbnail_bytes
+from .heavy import run_heavy
+from .media import create_thumbnail_file
 from ...database import get_db
 from ..storage import get_storage
 
 
-def _decrypt_stream_to_bytes(reader: BinaryIO, dek: bytes) -> bytes:
-    '''Decrypt a chunked envelope from ``reader`` into an in-memory buffer.
-
-    Suitable only for thumbnails / small images; large videos should use the
-    ffmpeg path that operates on a temp file instead.
-    '''
-    buf = io.BytesIO()
-    EncryptionService.decrypt_to_stream(reader, buf, dek)
-    return buf.getvalue()
 
 
 def _decrypt_stream_to_temp_file(
@@ -80,10 +71,29 @@ def _make_thumbnail_for(
     if media_type == 'video':
         return extract_video_thumbnail_bytes(original_path)
     try:
-        data = original_path.read_bytes()
-        return create_thumbnail_bytes(data)
+        return create_thumbnail_file(original_path)
     except Exception:
         return None
+
+
+def _decrypt_and_make_thumb(
+    src_stream,
+    dek: bytes,
+    media_type: str,
+    content_type: str | None,
+):
+    '''Decrypt a stored original to a temp file and build its thumbnail.
+
+    Blocking (AES-GCM + ffmpeg child process): call via heavy.run_heavy.
+    Returns the (bytes, w, h) tuple or None, always cleaning the temp file.
+    '''
+    temp_plain = _decrypt_stream_to_temp_file(
+        src_stream, dek, suffix=_suggest_suffix(media_type, content_type)
+    )
+    try:
+        return _make_thumbnail_for(temp_plain, media_type)
+    finally:
+        temp_plain.unlink(missing_ok=True)
 
 
 async def regenerate_thumbnail(item_id: str, user_id: int = None) -> bool:
@@ -120,26 +130,18 @@ async def regenerate_thumbnail(item_id: str, user_id: int = None) -> bool:
     if not dek:
         return False
 
-    temp_plain: Path | None = None
     src_stream = None
     try:
         src_stream = await storage.get_stream(item_id, 'uploads')
-        if photo['media_type'] == 'video':
-            # Video: decrypt to temp file (ffmpeg needs a path).
-            suffix = _suggest_suffix('video', photo['content_type'])
-            temp_plain = _decrypt_stream_to_temp_file(
-                src_stream, dek, suffix=suffix
-            )
-            src_stream.close()
-            src_stream = None
-            result = _make_thumbnail_for(temp_plain, 'video')
-        else:
-            # Image: small, decrypt to memory.
-            data = _decrypt_stream_to_bytes(src_stream, dek)
-            src_stream.close()
-            src_stream = None
-            result = create_thumbnail_bytes(data)
-
+        # Decrypt + thumbnail are blocking (AES-GCM + ffmpeg child process):
+        # worker thread under the core cap, loop keeps serving.
+        result = await run_heavy(
+            _decrypt_and_make_thumb,
+            src_stream,
+            dek,
+            photo['media_type'],
+            photo['content_type'],
+        )
         if not result:
             return False
         thumb_bytes, _, _ = result
@@ -154,11 +156,6 @@ async def regenerate_thumbnail(item_id: str, user_id: int = None) -> bool:
             try:
                 src_stream.close()
             except Exception:
-                pass
-        if temp_plain is not None:
-            try:
-                temp_plain.unlink(missing_ok=True)
-            except OSError:
                 pass
 
 
@@ -291,23 +288,16 @@ async def regenerate_missing_thumbnails() -> dict:
         dek = dek_cache.get(photo['user_id'])
         if not dek:
             return False
-        temp_plain: Path | None = None
         src_stream = None
         try:
             src_stream = await storage.get_stream(photo['id'], 'uploads')
-            if photo['media_type'] == 'video':
-                suffix = _suggest_suffix('video', photo['content_type'])
-                temp_plain = _decrypt_stream_to_temp_file(
-                    src_stream, dek, suffix=suffix
-                )
-                src_stream.close()
-                src_stream = None
-                result = _make_thumbnail_for(temp_plain, 'video')
-            else:
-                data = _decrypt_stream_to_bytes(src_stream, dek)
-                src_stream.close()
-                src_stream = None
-                result = create_thumbnail_bytes(data)
+            result = await run_heavy(
+                _decrypt_and_make_thumb,
+                src_stream,
+                dek,
+                photo['media_type'],
+                photo['content_type'],
+            )
             if not result:
                 return None  # type: ignore[return-value]
             thumb_bytes, width, height = result
@@ -327,11 +317,6 @@ async def regenerate_missing_thumbnails() -> dict:
                 try:
                     src_stream.close()
                 except Exception:
-                    pass
-            if temp_plain is not None:
-                try:
-                    temp_plain.unlink(missing_ok=True)
-                except OSError:
                     pass
 
     for photo in photos:

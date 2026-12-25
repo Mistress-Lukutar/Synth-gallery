@@ -14,6 +14,7 @@ from PIL import Image
 
 from app.config import JXL_FALLBACK_QUALITY
 from app.infrastructure.services.encryption import EncryptionService
+from app.infrastructure.services.heavy import run_heavy
 from app.infrastructure.services.jxl import decode_jxl
 from app.infrastructure.storage import get_storage
 from app.infrastructure.storage.base import StorageInterface
@@ -75,7 +76,8 @@ class JxlFallbackService:
             return cached
 
         try:
-            jpeg_bytes = self._jxl_to_jpeg(jxl_bytes)
+            # djxl is a child process: worker thread under the core cap.
+            jpeg_bytes = await run_heavy(self._jxl_to_jpeg, jxl_bytes)
         except Exception as exc:
             logger.exception('Failed to generate JPEG fallback for %s', item_id)
             raise JxlFallbackError(f'Fallback generation failed: {exc}') from exc

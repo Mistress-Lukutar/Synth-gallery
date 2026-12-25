@@ -40,6 +40,7 @@ from PIL import Image
 from ...config import TOOL_RESULT_LIMIT as DEFAULT_TOOL_RESULT_LIMIT
 
 from ...infrastructure.services.encryption import EncryptionService
+from ...infrastructure.services.heavy import run_heavy
 from ...infrastructure.services.llm.types import (
     AiProtocol,
     ChatRequest,
@@ -1408,11 +1409,19 @@ class AiChatService:
                 return
             else:
                 try:
-                    result = tool.executor(
-                        parsed, ToolContext(user_id=user_id, dek=dek)
-                    )
-                    if inspect.iscoroutine(result):
-                        result = await result
+                    # Sync executors do sqlite/decryption work: run them in a
+                    # worker thread under the core cap so a busy tool call
+                    # cannot stall the stream; async ones stay on the loop.
+                    if inspect.iscoroutinefunction(tool.executor):
+                        result = await tool.executor(
+                            parsed, ToolContext(user_id=user_id, dek=dek)
+                        )
+                    else:
+                        result = await run_heavy(
+                            tool.executor,
+                            parsed,
+                            ToolContext(user_id=user_id, dek=dek),
+                        )
                     content = result
                     is_error = False
                 except VisionRequestSignal as signal:

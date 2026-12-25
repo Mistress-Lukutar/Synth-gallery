@@ -31,6 +31,7 @@ from app.infrastructure.repositories import (
     ItemTextRepository,
 )
 from app.infrastructure.services.encryption import EncryptionService, dek_cache
+from app.infrastructure.services.heavy import run_heavy
 from app.infrastructure.services.ffmpeg import (
     extract_video_thumbnail_bytes,
     probe_media,
@@ -43,7 +44,7 @@ from app.infrastructure.services.jxl_encoder import (
     is_jxl_encoding_available,
 )
 from app.infrastructure.services.media import (
-    create_thumbnail_bytes,
+    create_thumbnail_file,
     get_image_dimensions,
     get_media_type,
 )
@@ -519,87 +520,32 @@ class ItemService:
                     media_type = 'video'
                     content_type = 'video/webp'
 
-            # Stage 2: probe metadata + thumbnail from the plaintext file.
-            orig_width: Optional[int] = None
-            orig_height: Optional[int] = None
-            duration: Optional[int] = None
-            taken_at: Optional[str] = None
-            png_text_chunks: Optional[str] = None
-            thumb_w = 0
-            thumb_h = 0
-            thumb_bytes: Optional[bytes] = None
-
-            if media_type == 'image':
-                content_bytes = plain_path.read_bytes()
-                dims = get_image_dimensions(content_bytes)
-                if dims:
-                    orig_width, orig_height = dims
-                try:
-                    taken_at = extract_taken_date(plain_path)
-                except Exception as exc:
-                    logger.warning('taken_at extraction failed for %s: %s', item_id, exc)
-                try:
-                    # Metadata extraction must never fail an upload;
-                    # corrupt/unparseable blocks just yield nothing.
-                    png_text_chunks = (
-                        extract_image_text_chunks(content_bytes) or None
-                    )
-                except Exception as exc:
-                    logger.warning('text chunk extraction failed for %s: %s', item_id, exc)
-                try:
-                    thumb_bytes, thumb_w, thumb_h = create_thumbnail_bytes(
-                        content_bytes
-                    )
-                except Exception as exc:
-                    logger.warning('thumbnail generation failed for %s: %s', item_id, exc)
-                # Hand off content_bytes to the optional JXL transcode path.
-                # _maybe_transcode_to_jxl_file expects a path; we have one.
-            elif media_type == 'video':
-                info = probe_media(plain_path)
-                if info:
-                    orig_width = info.get('width') or None
-                    orig_height = info.get('height') or None
-                    if info.get('duration') is not None:
-                        duration = int(round(info['duration']))
-                try:
-                    taken_at = extract_taken_date(plain_path)
-                except Exception:
-                    pass
-                # Container tags (creation time, recording device) are
-                # stored the same way PNG text chunks are for images.
-                try:
-                    png_text_chunks = probe_video_tags(plain_path) or None
-                except Exception:
-                    pass
-                try:
-                    thumb = extract_video_thumbnail_bytes(plain_path)
-                    if thumb is not None:
-                        thumb_bytes, thumb_w, thumb_h = thumb
-                except Exception:
-                    pass
-
-            # Stage 3: optional JXL transcode (image only).
-            final_path, final_content_type, produced_tmp = (
-                self._maybe_transcode_to_jxl_file(
-                    plain_path, media_type, content_type,
-                    jxl_options or JxlUploadOptions(),
-                )
+            # Stage 2+3 (probe/EXIF/thumbnail/JXL transcode) are CPU- and
+            # subprocess-bound (Pillow, ffprobe, ffmpeg, cjxl): run them in
+            # a worker thread under the core cap so the event loop keeps
+            # serving requests while one upload is analyzed.
+            analysis = await run_heavy(
+                self._analyze_media_files,
+                item_id,
+                plain_path,
+                media_type,
+                content_type,
+                jxl_options or JxlUploadOptions(),
             )
-            content_type = final_content_type
-            try:
-                # Recompute image dimensions if we transcoded.
-                if (
-                    content_type == 'image/jxl'
-                    and media_type == 'image'
-                    and produced_tmp
-                ):
-                    data = final_path.read_bytes()
-                    dims = get_image_dimensions(data)
-                    if dims:
-                        orig_width, orig_height = dims
+            content_type = analysis['content_type']
+            orig_width = analysis['orig_width']
+            orig_height = analysis['orig_height']
+            duration = analysis['duration']
+            taken_at = analysis['taken_at']
+            png_text_chunks = analysis['png_text_chunks']
+            thumb_bytes = analysis['thumb_bytes']
+            thumb_w = analysis['thumb_w']
+            thumb_h = analysis['thumb_h']
+            final_path = analysis['final_path']
+            produced_tmp = analysis['produced_tmp']
+            size = analysis['size']
 
-                # Re-measure final size from disk (post-transcode).
-                size = final_path.stat().st_size
+            try:
 
                 # Stage 4: stream-encrypt into storage.
                 with final_path.open('rb') as plaintext_reader:
@@ -649,6 +595,110 @@ class ItemService:
                 plain_path.unlink(missing_ok=True)
             except OSError:
                 pass
+
+    def _analyze_media_files(
+        self,
+        item_id: str,
+        plain_path: Path,
+        media_type: str,
+        content_type: str,
+        jxl_options: JxlUploadOptions,
+    ) -> Dict:
+        '''Stage 2+3 of a media upload: probe, EXIF, thumbnail, JXL transcode.
+
+        Runs inside heavy.run_heavy's worker thread (see process_media_upload):
+        every step here is CPU- or subprocess-bound. The image thumbnail goes
+        through ffmpeg (create_thumbnail_file), so it is a child process and
+        scales across cores; Pillow stays only for the cheap dimension/EXIF
+        reads.
+        '''
+        orig_width: Optional[int] = None
+        orig_height: Optional[int] = None
+        duration: Optional[int] = None
+        taken_at: Optional[str] = None
+        png_text_chunks: Optional[str] = None
+        thumb_bytes: Optional[bytes] = None
+        thumb_w = 0
+        thumb_h = 0
+
+        if media_type == 'image':
+            content_bytes = plain_path.read_bytes()
+            dims = get_image_dimensions(content_bytes)
+            if dims:
+                orig_width, orig_height = dims
+            try:
+                taken_at = extract_taken_date(plain_path)
+            except Exception as exc:
+                logger.warning('taken_at extraction failed for %s', item_id, exc)
+            try:
+                # Metadata extraction must never fail an upload;
+                # corrupt/unparseable blocks just yield nothing.
+                png_text_chunks = (
+                    extract_image_text_chunks(content_bytes) or None
+                )
+            except Exception as exc:
+                logger.warning('text chunk extraction failed for %s: %s', item_id, exc)
+            try:
+                thumb_bytes, thumb_w, thumb_h = create_thumbnail_file(plain_path)
+            except Exception as exc:
+                logger.warning('thumbnail generation failed for %s: %s', item_id, exc)
+        elif media_type == 'video':
+            info = probe_media(plain_path)
+            if info:
+                orig_width = info.get('width') or None
+                orig_height = info.get('height') or None
+                if info.get('duration') is not None:
+                    duration = int(round(info['duration']))
+            try:
+                taken_at = extract_taken_date(plain_path)
+            except Exception:
+                pass
+            # Container tags (creation time, recording device) are
+            # stored the same way PNG text chunks are for images.
+            try:
+                png_text_chunks = probe_video_tags(plain_path) or None
+            except Exception:
+                pass
+            try:
+                thumb = extract_video_thumbnail_bytes(plain_path)
+                if thumb is not None:
+                    thumb_bytes, thumb_w, thumb_h = thumb
+            except Exception:
+                pass
+
+        # Stage 3: optional JXL transcode (image only).
+        final_path, final_content_type, produced_tmp = (
+            self._maybe_transcode_to_jxl_file(
+                plain_path, media_type, content_type, jxl_options,
+            )
+        )
+        content_type = final_content_type
+        # Recompute image dimensions if we transcoded.
+        if (
+            content_type == 'image/jxl'
+            and media_type == 'image'
+            and produced_tmp
+        ):
+            dims = get_image_dimensions(final_path.read_bytes())
+            if dims:
+                orig_width, orig_height = dims
+        # Re-measure final size from disk (post-transcode).
+        size = final_path.stat().st_size
+
+        return {
+            'content_type': content_type,
+            'orig_width': orig_width,
+            'orig_height': orig_height,
+            'duration': duration,
+            'taken_at': taken_at,
+            'png_text_chunks': png_text_chunks,
+            'thumb_bytes': thumb_bytes,
+            'thumb_w': thumb_w,
+            'thumb_h': thumb_h,
+            'final_path': final_path,
+            'produced_tmp': produced_tmp,
+            'size': size,
+        }
 
     async def _encrypt_and_upload(
         self,
