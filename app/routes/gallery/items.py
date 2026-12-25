@@ -133,6 +133,10 @@ def get_item(item_id: str, request: Request):
             or perm_service.can_edit(item.get("folder_id"), user["id"])
         )
 
+        # Album membership for deep links: folder content lists exclude album
+        # members, so a ?photo_id= link inside an album resolves through here.
+        item["album_ids"] = AlbumRepository(db).get_album_ids_for_item(item_id)
+
         return item
     finally:
         db.close()
