@@ -53,14 +53,20 @@ let editor: EasyMDE | null = null
 
 const currentId = computed(() => lightbox.current?.id ?? null)
 
+let loadGen = 0
+
 async function load(): Promise<void> {
   const id = currentId.value
   if (!id) return
+  const gen = ++loadGen
   const [details, tagData, sugg] = await Promise.all([
     apiGet<MetadataRecord>(`/api/items/${id}/metadata`),
     getItemTags(id),
     getItemTagSuggestions(id),
   ])
+  // A newer navigation may have started while we were in flight; only the
+  // latest generation may write into the panel.
+  if (gen !== loadGen) return
   item.value = details
   tags.value = tagData.tags ?? []
   suggestions.value = sugg.tags ?? []
