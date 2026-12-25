@@ -29,6 +29,8 @@ const lightbox = useLightboxStore()
 const item = ref<ItemCardItem | null>(null)
 const imgFallbackTried = ref(false)
 const videoFailed = ref(false)
+/** Full image decoded — the thumbnail preview hides underneath it. */
+const fullLoaded = ref(false)
 const noteReader = ref<InstanceType<typeof NoteReader> | null>(null)
 let dragState: { x: number; y: number } | null = null
 
@@ -38,6 +40,7 @@ watch(
     item.value = card && card.type === 'item' ? (card as ItemCardItem) : null
     imgFallbackTried.value = false
     videoFailed.value = false
+    fullLoaded.value = false
   },
   { immediate: true },
 )
@@ -126,7 +129,7 @@ async function copyLink(): Promise<void> {
   if (!card) return
   const base = window.__SYNTH_BASE_URL__ ?? '/'
   // Shortened deep link: the SPA resolves folder/album from the item itself.
-  const params = new URLSearchParams({ photo_id: String(card.id) })
+  const params = new URLSearchParams({ item_id: String(card.id) })
   const url = `${location.origin}${base}?${params.toString()}`
   try {
     await navigator.clipboard.writeText(url)
@@ -282,6 +285,16 @@ const mediaStyle = () => ({
           :class="{ zoomed: lightbox.zoom.scale > 1 }"
           :style="mediaStyle()"
         >
+          <!-- Legacy progressive load: cached thumbnail shows immediately,
+               the full image swaps in on top once decoded. -->
+          <img
+            v-if="item.media_type !== 'video'"
+            class="lightbox-image lightbox-preview"
+            :src="apiUrl(`/files/${item.id}/thumbnail`)"
+            alt=""
+            aria-hidden="true"
+            v-show="!fullLoaded"
+          />
           <video
             v-if="item.media_type === 'video'"
             :src="mediaUrl(item.id)"
@@ -295,20 +308,23 @@ const mediaStyle = () => ({
           </div>
           <!-- JXL originals: <picture> so capable browsers get JXL and the
                rest the server-rendered JPEG (legacy renderLightboxImage). -->
-          <picture v-else-if="item.content_type === 'image/jxl'">
+          <picture v-else-if="item.content_type === 'image/jxl'" v-show="fullLoaded">
             <source :srcset="mediaUrl(item.id)" type="image/jxl" />
             <img
               class="lightbox-image"
               :src="mediaUrl(item.id, true)"
               :alt="item.title ?? item.original_name ?? ''"
+              @load="fullLoaded = true"
               @error="onImageError"
             />
           </picture>
           <img
             v-else
+            v-show="fullLoaded"
             class="lightbox-image"
             :src="mediaUrl(item.id, imgFallbackTried)"
             :alt="item.title ?? item.original_name ?? ''"
+            @load="fullLoaded = true"
             @error="onImageError"
           />
         </div>
@@ -334,6 +350,13 @@ const mediaStyle = () => ({
 </template>
 
 <style scoped>
+/* Thumbnail preview under the full image (legacy progressive load). */
+.lightbox-preview {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
 .lightbox-media {
   position: relative;
 }
