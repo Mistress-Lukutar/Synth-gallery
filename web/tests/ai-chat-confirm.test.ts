@@ -53,7 +53,7 @@ describe('applyChatEvent: tool_confirm', () => {
     expect(state.pendingToolConfirm).toBeNull()
   })
 
-  test('returns a NEW state object for every confirmation event', () => {
+  test('mutates the state in place for confirmation events', () => {
     const before = newChatState()
     const after = applyChatEvent(before, {
       type: 'tool_confirm',
@@ -62,11 +62,11 @@ describe('applyChatEvent: tool_confirm', () => {
       name: 'create_tags',
       arguments: {},
     })
-    expect(after).not.toBe(before)
-    expect(before.pendingToolConfirm).toBeNull()
+    expect(after).toBe(before)
+    expect(before.pendingToolConfirm?.request_id).toBe('req1')
   })
 
-  test('clones the pending confirmation without sharing references', () => {
+  test('token events leave the pending confirmation intact', () => {
     const state = applyChatEvent(newChatState(), {
       type: 'tool_confirm',
       request_id: 'req1',
@@ -74,9 +74,10 @@ describe('applyChatEvent: tool_confirm', () => {
       name: 'add_item_tags',
       arguments: { tag_names: ['a'] },
     })
-    const cloned = applyChatEvent(state, { type: 'token', text: 'x' })
-    expect(cloned.pendingToolConfirm).toEqual(state.pendingToolConfirm)
-    expect(cloned.pendingToolConfirm).not.toBe(state.pendingToolConfirm)
+    const after = applyChatEvent(state, { type: 'token', text: 'x' })
+    expect(after).toBe(state)
+    expect(after.pendingToolConfirm).toBe(state.pendingToolConfirm)
+    expect(after.pendingToolConfirm?.arguments).toEqual({ tag_names: ['a'] })
   })
 
   test('history loads never leave a pending confirmation behind', () => {

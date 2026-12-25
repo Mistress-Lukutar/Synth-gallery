@@ -1,10 +1,10 @@
 /**
- * Unit tests for the pure chat-state reducer (ported 1:1 from
- * tests/js/ai-chat-state.test.js).
+ * Unit tests for the chat-state reducer.
  *
- * applyChatEvent(state, event) must return a NEW state for every SSE event
- * type (token, reasoning, tool_start, tool_result, vision_request,
- * turn_done, error) and ignore unknown events.
+ * applyChatEvent(state, event) folds one SSE event into the live turn
+ * card: it mutates the state in place and returns the SAME object (one
+ * assistant turn = one message object, filled as tokens/tool events
+ * arrive), and ignores unknown events.
  */
 import { describe, expect, test } from 'vitest'
 import {
@@ -257,14 +257,27 @@ describe('applyChatEvent: vision + turn lifecycle', () => {
   })
 })
 
-describe('applyChatEvent: purity', () => {
-  test('does not mutate the input state', () => {
+describe('applyChatEvent: in-place mutation', () => {
+  test('returns the same state object and mutates it', () => {
     const base = appendUserMessage(newChatState(), 'q', ['item-1'])
-    const snapshot = JSON.stringify(base)
-    applyChatEvent(base, { type: 'token', text: 'a' })
+    const after = applyChatEvent(base, { type: 'token', text: 'a' })
+    expect(after).toBe(base)
     applyChatEvent(base, { type: 'tool_start', call_id: 'c', name: 'n', arguments: {} })
     applyChatEvent(base, { type: 'vision_request', request_id: 'r', items: [] })
-    expect(JSON.stringify(base)).toBe(snapshot)
+    expect(base.messages).toHaveLength(2)
+    expect(base.messages[1].parts[0].type).toBe('text')
+    expect(base.pendingVision?.request_id).toBe('r')
+  })
+
+  test('user_message binds the id onto the trailing echo', () => {
+    const state = appendUserMessage(newChatState(), 'q', null)
+    applyChatEvent(state, { type: 'user_message', id: 42 })
+    expect(state.messages[0].id).toBe(42)
+  })
+
+  test('user_message is ignored without a trailing user echo', () => {
+    const state = applyChatEvent(newChatState(), { type: 'user_message', id: 42 })
+    expect(state.messages).toHaveLength(0)
   })
 })
 
@@ -302,14 +315,15 @@ describe('appendUserMessage', () => {
     expect(next.messages[2].id).toBeNull()
   })
 
-  test('atIndex leaves the input state untouched', () => {
+  test('atIndex truncates the tail in place (edit/retry echo)', () => {
     const state = stateFromMessages([
       { id: 1, role: 'user', parent_id: null, parts: [{ type: 'text', text: 'q' }] },
       { id: 2, role: 'assistant', parent_id: 1, parts: [{ type: 'text', text: 'a' }] },
     ])
-    const snapshot = JSON.stringify(state)
-    appendUserMessage(state, 'q2', null, 0)
-    expect(JSON.stringify(state)).toBe(snapshot)
+    const next = appendUserMessage(state, 'q2', null, 0)
+    expect(next).toBe(state)
+    expect(state.messages).toHaveLength(1)
+    expect(state.messages[0].parts[0].text).toBe('q2')
   })
 })
 
@@ -441,7 +455,7 @@ describe('message tree metadata (edit/retry/version switch)', () => {
     expect(state.messages[1].id).toBe(2)
   })
 
-  test('cloneState preserves the tree metadata across event updates', () => {
+  test('tree metadata survives event updates', () => {
     let state = stateFromMessages([
       {
         id: 7, role: 'user', parent_id: 3,

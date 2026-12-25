@@ -4,7 +4,7 @@
  * scroll-to-bottom stickiness, the typing indicator and the inline
  * edit/retry/version action wiring (which lives here, not in the bubbles).
  */
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useAiChatStore } from '../../stores/aiChat'
 import MessageBubble from './MessageBubble.vue'
 
@@ -30,17 +30,30 @@ function onScroll(): void {
   stickToBottom.value = isNearBottom()
 }
 
-// Streaming appends: follow the tail while the user is near the bottom;
-// a growing list (sent message) always snaps down, like the legacy
+// Streaming appends: follow the tail while the user is near the bottom.
+// The turn state mutates in place (the messages array reference never
+// changes), so watch a cheap tail signature — message count + length of
+// the last text part — instead of deep-watching the whole tree.
+const tailSignal = computed(() => {
+  const msgs = store.messages
+  const last = msgs[msgs.length - 1]
+  const lastPart = last?.parts?.[last.parts.length - 1] as { text?: unknown } | undefined
+  const textLen = lastPart && typeof lastPart.text === 'string' ? lastPart.text.length : 0
+  return `${msgs.length}:${textLen}`
+})
+
+// A growing list (sent message) always snaps down, like the legacy
 // stickToBottom = true on send.
 watch(
-  () => store.messages,
-  (messages, prev) => {
-    if (!prev || messages.length > prev.length) stickToBottom.value = true
-    if (stickToBottom.value) void nextTick(scrollToBottom)
+  () => store.messages.length,
+  (len, prev) => {
+    if (prev === undefined || len > prev) stickToBottom.value = true
   },
-  { deep: false },
 )
+
+watch(tailSignal, () => {
+  if (stickToBottom.value) void nextTick(scrollToBottom)
+})
 
 watch(
   () => store.activeConversationId,

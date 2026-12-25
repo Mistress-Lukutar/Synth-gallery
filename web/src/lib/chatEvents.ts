@@ -114,39 +114,6 @@ export function newChatState(): ChatState {
   }
 }
 
-function cloneState(state: ChatState | null | undefined): ChatState {
-  const safe = state || newChatState()
-  const messages: ChatMessage[] = safe.messages.map((m) => ({
-    role: m.role,
-    parts: (m.parts || []).map((p) => Object.assign({}, p)),
-    // Tree metadata (history-loaded user messages only).
-    id: m.id != null ? m.id : null,
-    parentId: m.parentId != null ? m.parentId : null,
-    siblingIds: Array.isArray(m.siblingIds) ? m.siblingIds.slice() : [],
-    version: m.version != null ? m.version : null,
-    versionCount: m.versionCount != null ? m.versionCount : null,
-  }))
-  return {
-    messages,
-    streaming: !!safe.streaming,
-    pendingVision: safe.pendingVision
-      ? {
-          request_id: safe.pendingVision.request_id,
-          items: (safe.pendingVision.items || []).slice(),
-        }
-      : null,
-    pendingToolConfirm: safe.pendingToolConfirm
-      ? {
-          request_id: safe.pendingToolConfirm.request_id,
-          call_id: safe.pendingToolConfirm.call_id,
-          name: safe.pendingToolConfirm.name,
-          arguments: safe.pendingToolConfirm.arguments,
-        }
-      : null,
-    stopReason: safe.stopReason == null ? null : safe.stopReason,
-  }
-}
-
 function lastMessageOf(
   messages: ChatMessage[],
   role?: ChatMessage['role'],
@@ -199,12 +166,15 @@ function findToolCard(messages: ChatMessage[], callId?: string | null): ChatPart
 }
 
 // ============================================================================
-// Pure event reducer
+// Turn-card event reducer
 // ============================================================================
 
 /**
- * Pure event reducer. Returns a NEW state; never mutates the input.
- * Unknown event types are ignored (returns an equal state).
+ * Event reducer for the live turn card. ONE assistant turn is ONE message
+ * object whose parts (reasoning spoiler / text / tool cards) are filled in
+ * as SSE events arrive — every case mutates the state in place and returns
+ * the same object, so Vue re-renders only the streaming card (no per-event
+ * deep clone, no post-turn re-render). Unknown event types are ignored.
  */
 export function applyChatEvent(state: ChatState, event: ChatEvent | null | undefined): ChatState {
   const ev = (event || {}) as ChatEvent
@@ -212,7 +182,7 @@ export function applyChatEvent(state: ChatState, event: ChatEvent | null | undef
 
   switch (ev.type) {
     case 'token': {
-      next = cloneState(state)
+      next = state
       const msg = ensureAssistantMessage(next.messages)
       appendToTypedPart(msg, 'text', ev.text || '')
       next.streaming = true
@@ -220,7 +190,7 @@ export function applyChatEvent(state: ChatState, event: ChatEvent | null | undef
     }
 
     case 'reasoning': {
-      next = cloneState(state)
+      next = state
       const rmsg = ensureAssistantMessage(next.messages)
       appendToTypedPart(rmsg, 'reasoning', ev.text || '')
       next.streaming = true
@@ -228,7 +198,7 @@ export function applyChatEvent(state: ChatState, event: ChatEvent | null | undef
     }
 
     case 'tool_start': {
-      next = cloneState(state)
+      next = state
       // A resumed turn (after an approval) re-announces the confirmed call:
       // update the existing card in place so the pre-pause card does not
       // stay "Running..." as a duplicate.
@@ -255,7 +225,7 @@ export function applyChatEvent(state: ChatState, event: ChatEvent | null | undef
     }
 
     case 'tool_result': {
-      next = cloneState(state)
+      next = state
       const card = ev.call_id ? findToolCard(next.messages, ev.call_id) : null
       const status: ToolStatus = ev.is_error ? 'error' : 'done'
       if (card) {
@@ -280,7 +250,7 @@ export function applyChatEvent(state: ChatState, event: ChatEvent | null | undef
     }
 
     case 'vision_request': {
-      next = cloneState(state)
+      next = state
       next.pendingVision = {
         request_id: ev.request_id as string,
         items: Array.isArray(ev.items) ? ev.items.slice() : [],
@@ -290,14 +260,14 @@ export function applyChatEvent(state: ChatState, event: ChatEvent | null | undef
 
     // Internal pseudo-event fired after the user clicks Allow/Deny.
     case 'vision_decided': {
-      next = cloneState(state)
+      next = state
       next.pendingVision = null
       return next
     }
 
     // A mutating tool pauses the turn for the user's approval.
     case 'tool_confirm': {
-      next = cloneState(state)
+      next = state
       next.pendingToolConfirm = {
         request_id: ev.request_id as string,
         call_id: ev.call_id ?? null,
@@ -310,20 +280,29 @@ export function applyChatEvent(state: ChatState, event: ChatEvent | null | undef
     // Internal pseudo-event fired after the user answers a tool
     // confirmation card.
     case 'confirm_decided': {
-      next = cloneState(state)
+      next = state
       next.pendingToolConfirm = null
       return next
     }
 
+    // The stored row id of the user message that started this turn: binds
+    // the optimistic echo so edit/retry actions work without a history
+    // refetch (the streamed turn card is the final UI).
+    case 'user_message': {
+      const umsg = lastMessageOf(state.messages, 'user')
+      if (umsg && umsg.id == null && ev.id != null) umsg.id = ev.id as number
+      return state
+    }
+
     case 'turn_done': {
-      next = cloneState(state)
+      next = state
       next.streaming = false
       next.stopReason = ev.stop_reason == null ? null : ev.stop_reason
       return next
     }
 
     case 'error': {
-      next = cloneState(state)
+      next = state
       const emsg = lastMessageOf(next.messages, 'assistant')
       const part: ChatPart = {
         type: 'error',
@@ -339,16 +318,17 @@ export function applyChatEvent(state: ChatState, event: ChatEvent | null | undef
     }
 
     default:
-      return cloneState(state)
+      return state
   }
 }
 
 /**
- * Append a locally-echoed user message (pure). The echo has no server
- * id yet, so no edit/retry actions are rendered for it. With `atIndex`
- * (edit/retry) the message at that index and everything after it are
- * replaced: the new sibling version becomes the visible tail, so the edit
- * never shows up as a second user turn.
+ * Append a locally-echoed user message (mutates and returns the state).
+ * The echo has no server id yet; the stream's `user_message` event binds it
+ * afterwards. With `atIndex` (edit/retry) the message at that index and
+ * everything after it are dropped: the new sibling version becomes the
+ * visible tail, mirroring the server's branch switch, so the edit never
+ * shows up as a second user turn.
  */
 export function appendUserMessage(
   state: ChatState,
@@ -356,15 +336,14 @@ export function appendUserMessage(
   itemIds: string[] | null | undefined,
   atIndex?: number,
 ): ChatState {
-  const next = cloneState(state)
   const parts: ChatPart[] = [{ type: 'text', text: text || '' }]
   if (Array.isArray(itemIds) && itemIds.length > 0) {
     parts.push({ type: 'context', item_ids: itemIds.slice() })
   }
   if (typeof atIndex === 'number' && atIndex >= 0) {
-    next.messages = next.messages.slice(0, atIndex)
+    state.messages.splice(atIndex)
   }
-  next.messages.push({
+  state.messages.push({
     role: 'user',
     parts,
     id: null,
@@ -373,7 +352,7 @@ export function appendUserMessage(
     version: null,
     versionCount: null,
   })
-  return next
+  return state
 }
 
 /**

@@ -1,13 +1,13 @@
 /**
  * AI chat store — port of the ai-chat.js module state + actions (no DOM).
  *
- * Owns the mutable chat turn state (pure transitions live in
- * lib/chatEvents.ts), the conversation list grouped by agent, the pending
- * vision/tool approvals, the composer (draft, attachments from the gallery
- * selection, reasoning-effort chip) and the abort handle for the SSE
- * stream. Mirrors the legacy semantics: optimistic user echoes, a
- * post-turn history refetch (skipped while an approval is pending), and a
- * "stopped" turn_done for aborted/interrupted streams.
+ * Owns the mutable chat turn state (the transitions live in
+ * lib/chatEvents.ts and mutate in place — one turn, one card), the
+ * conversation list grouped by agent, the pending vision/tool approvals,
+ * the composer (draft, attachments from the gallery selection,
+ * reasoning-effort chip) and the abort handle for the SSE stream. Mirrors
+ * the legacy semantics: optimistic user echoes (id bound by the stream's
+ * `user_message` event) and a "stopped" turn_done for aborted streams.
  */
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
@@ -282,10 +282,12 @@ export const useAiChatStore = defineStore('aiChat', () => {
   }
 
   /**
-   * POST a chat endpoint and fold its SSE stream into the turn state
-   * (legacy streamChat): on finish the conversation list refreshes and the
-   * history is refetched — unless a turn is paused on an approval (the
-   * pending call has no stored result yet; a refetch would drop the card).
+   * POST a chat endpoint and fold its SSE stream into the live turn card
+   * (the stream mutates chatState in place — one assistant turn, one
+   * message object). No history refetch after the turn: the `user_message`
+   * event binds the echo's server id, so the streamed card is the final UI
+   * and a refetch would only re-render everything for nothing. The
+   * conversation list refreshes on finish (titles/updated_at).
    */
   async function runStream(path: string, body: unknown): Promise<void> {
     const controller = new AbortController()
@@ -305,13 +307,6 @@ export const useAiChatStore = defineStore('aiChat', () => {
       turnActive.value = false
       abortController = null
       void loadConversations()
-      if (
-        activeConversationId.value &&
-        !chatState.value.pendingVision &&
-        !chatState.value.pendingToolConfirm
-      ) {
-        void refetchHistory()
-      }
     }
   }
 
