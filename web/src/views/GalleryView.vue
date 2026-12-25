@@ -20,6 +20,7 @@ import FolderModal from '../components/gallery/FolderModal.vue'
 import FolderHeader from '../components/gallery/FolderHeader.vue'
 import Lightbox from '../components/gallery/Lightbox.vue'
 import MasonryGrid from '../components/gallery/MasonryGrid.vue'
+import ShareModal from '../components/gallery/ShareModal.vue'
 import UploadModal from '../components/gallery/UploadModal.vue'
 import TagsView from '../components/tags/TagsView.vue'
 import AppSidebar from '../components/layout/AppSidebar.vue'
@@ -55,6 +56,8 @@ const folderModal = ref<{
   mode: 'create' | 'edit'
   folder: { id: string; name: string } | null
 } | null>(null)
+/** Share modal target folder (legacy #share-modal). */
+const shareFolder = ref<{ id: string; name: string } | null>(null)
 let suggestTimer: ReturnType<typeof setTimeout> | undefined
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -381,7 +384,7 @@ async function deleteSelected(): Promise<void> {
           @toggle-sidebar="ui.toggleSidebar()"
           @sort-change="(mode) => gallery.folderId != null && gallery.applySort(gallery.folderId, mode)"
           @upload="uploadOpen = true"
-          @share="() => undefined"
+          @share="folder && (shareFolder = folder)"
           @edit-folder="folder && (folderModal = { mode: 'edit', folder })"
           @create-album="albumModalOpen = true"
           @select-all="gallery.selectAllCards(displayedCards)"
@@ -485,4 +488,6 @@ async function deleteSelected(): Promise<void> {
     @saved="onFolderSaved"
     @deleted="onFolderDeleted"
   />
+
+  <ShareModal :folder="shareFolder" @close="shareFolder = null" />
 </template>

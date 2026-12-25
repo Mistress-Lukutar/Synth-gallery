@@ -76,3 +76,61 @@ export function getFolderContent(
 export function getInitialFolder(): Promise<{ folder_id: string | null }> {
   return apiGet<{ folder_id: string | null }>('/api/user/default-folder')
 }
+
+// === Folder sharing (permissions) ===
+
+export interface FolderPermission {
+  user_id: number
+  permission: 'viewer' | 'editor'
+  granted_at?: string | null
+  username: string
+  display_name: string | null
+}
+
+export interface UserSearchResult {
+  id: number
+  username: string
+  display_name: string | null
+}
+
+export function getFolderPermissions(
+  folderId: string,
+): Promise<{ permissions: FolderPermission[] }> {
+  return apiGet<{ permissions: FolderPermission[] }>(`/api/folders/${folderId}/permissions`)
+}
+
+export function addFolderPermission(
+  folderId: string,
+  userId: number,
+  permission: 'viewer' | 'editor',
+): Promise<{ status: string; permissions: FolderPermission[] }> {
+  return apiSend<{ status: string; permissions: FolderPermission[] }>(
+    `/api/folders/${folderId}/permissions`,
+    'POST',
+    { user_id: userId, permission },
+  )
+}
+
+export function updateFolderPermission(
+  folderId: string,
+  userId: number,
+  permission: 'viewer' | 'editor',
+): Promise<{ status: string; permissions: FolderPermission[] }> {
+  return apiSend<{ status: string; permissions: FolderPermission[] }>(
+    `/api/folders/${folderId}/permissions/${userId}`,
+    'PUT',
+    { permission },
+  )
+}
+
+export function removeFolderPermission(
+  folderId: string,
+  userId: number,
+): Promise<{ status: string }> {
+  return apiSend<{ status: string }>(`/api/folders/${folderId}/permissions/${userId}`, 'DELETE')
+}
+
+/** User lookup for the share modal (server requires q.length >= 2). */
+export function searchUsers(q: string): Promise<{ users: UserSearchResult[] }> {
+  return apiGet<{ users: UserSearchResult[] }>(`/api/users/search?q=${encodeURIComponent(q)}`)
+}
