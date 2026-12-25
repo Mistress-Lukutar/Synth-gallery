@@ -297,13 +297,16 @@ const mediaStyle = () => ({
           >
             <span class="lightbox-loading-spinner"></span>
           </div>
+          <!-- Hidden while zoomed: the .zoomed width:auto rule would shrink
+               this absolutely-positioned image to its intrinsic thumbnail
+               size in the top-left corner. -->
           <img
             v-if="item.media_type !== 'video'"
             class="lightbox-image lightbox-preview"
             :src="apiUrl(`/files/${item.id}/thumbnail`)"
             alt=""
             aria-hidden="true"
-            v-show="previewLoaded"
+            v-show="previewLoaded && lightbox.zoom.scale <= 1"
             @load="previewLoaded = true"
             @error="previewLoaded = true"
           />
