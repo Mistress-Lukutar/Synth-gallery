@@ -71,10 +71,15 @@ export const useLightboxStore = defineStore('lightbox', () => {
 
   /**
    * Open an album in the lightbox. `matchingItemIds` (tag search) filters
-   * the album down to the items that matched the query. Empty albums open
-   * the placeholder view.
+   * the album down to the items that matched the query. `focusItemId`
+   * (deep links) starts at that member instead of the first one. Empty
+   * albums open the placeholder view.
    */
-  function openAlbum(album: AlbumDetail, matchingItemIds?: string[] | null): void {
+  function openAlbum(
+    album: AlbumDetail,
+    matchingItemIds?: string[] | null,
+    focusItemId?: string | null,
+  ): void {
     let items = album.items
     if (matchingItemIds && matchingItemIds.length) {
       const allowed = new Set(matchingItemIds)
@@ -93,7 +98,8 @@ export const useLightboxStore = defineStore('lightbox', () => {
     }
     emptyAlbum.value = false
     navCards.value = items.map(albumNavCard)
-    index.value = 0
+    const focusAt = focusItemId ? items.findIndex((it) => it.id === focusItemId) : -1
+    index.value = focusAt >= 0 ? focusAt : 0
     open.value = true
   }
 

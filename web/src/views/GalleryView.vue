@@ -249,9 +249,11 @@ watch(
     deepLinkTried = photoId
     try {
       const record = await getItemRecord(photoId)
-      if (record.album_ids?.length) {
-        const album = await getAlbum(record.album_ids[0])
-        lightbox.openAlbum(album, [photoId])
+      if (record.albums?.length) {
+        // Open the album in full, at the linked member: bars keep the real
+        // count/position instead of collapsing to a single-item album.
+        const album = await getAlbum(record.albums[0].id)
+        lightbox.openAlbum(album, null, photoId)
         return
       }
       if (record.folder_id && record.folder_id !== gallery.folderId) {
