@@ -9,11 +9,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { apiSend } from '../api/client'
 import { getAlbum } from '../api/endpoints/albums'
 import { getItemRecord } from '../api/endpoints/items'
-import { getInitialFolder } from '../api/endpoints/folders'
 import { searchItems, searchTags, type SearchResultCard } from '../api/endpoints/search'
 import type { GalleryCard, ItemCardItem, Tag } from '../api/types'
 import { sortCardsByDate } from '../composables/useMasonry'
 import { applySuggestionToInput, parseSearchQuery } from '../lib/searchQuery'
+import { useGalleryNav } from '../composables/useGalleryNav'
 import AlbumModal from '../components/gallery/AlbumModal.vue'
 import DownloadModal from '../components/gallery/DownloadModal.vue'
 import FolderModal from '../components/gallery/FolderModal.vue'
@@ -58,29 +58,13 @@ const folderModal = ref<{
 let suggestTimer: ReturnType<typeof setTimeout> | undefined
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 
-async function navigateTo(folderId: string, mode: 'push' | 'replace'): Promise<void> {
-  gallery.clearSelection()
-  gallery.clearSearch()
-  gallery.searchQuery = ''
-  suggestions.value = []
-  await gallery.loadContent(folderId)
-  folders.setActive(folderId)
-  const query = { folder_id: String(folderId) }
-  if (mode === 'push') await router.push({ path: '/', query })
-  else await router.replace({ path: '/', query })
-  void folders.load() // refresh counts/permissions
-  ui.closeSidebar()
-}
-
-async function goDefault(): Promise<void> {
-  if (route.query.view === 'tags') return
-  try {
-    const { folder_id } = await getInitialFolder()
-    if (folder_id) await navigateTo(folder_id, 'replace')
-  } catch {
-    // No default folder resolvable — leave the empty gallery state.
-  }
-}
+// Navigation logic lives in useGalleryNav (shared query contract); the
+// wrapper hook clears view-local search suggestions on every navigation.
+const { navigateTo, goDefault, applyDeepLinkFolder, stripItemParam } = useGalleryNav({
+  onBeforeNavigate: () => {
+    suggestions.value = []
+  },
+})
 
 async function performSearch(query: string): Promise<void> {
   gallery.clearSelection()
@@ -226,16 +210,15 @@ async function onNoteNavigate(target: {
   }
 }
 
-/**
- * Deep-link folder context: load the photo's folder behind the lightbox and
- * keep the item id in the URL so the link stays copyable.
- */
-async function applyDeepLinkFolder(folderId: string, itemId: string): Promise<void> {
-  if (folderId === gallery.folderId && gallery.content) return
-  await gallery.loadContent(folderId)
-  folders.setActive(folderId)
-  await router.replace({ path: '/', query: { folder_id: folderId, item_id: itemId } })
-}
+// Lightbox closed (Esc / cross / overlay): drop the stale item_id so a later
+// folder navigation cannot resurrect the closed item through the deep-link
+// watcher (content reload fires before the route query is cleaned).
+watch(
+  () => lightbox.open,
+  (open) => {
+    if (!open) void stripItemParam()
+  },
+)
 
 // Deep link: /?item_id=Y (or folder_id+item_id; legacy photo_id accepted)
 // opens the lightbox. Album members are excluded from the folder listing, so
