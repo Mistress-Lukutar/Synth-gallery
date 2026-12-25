@@ -42,6 +42,7 @@ class FolderUpdate(BaseModel):
 
 class FolderMove(BaseModel):
     parent_id: str | None = None
+    sort_order: float | None = None
 
 
 class PermissionCreate(BaseModel):
@@ -129,8 +130,8 @@ def move_folder_route(request: Request, folder_id: str, data: FolderMove):
     user = require_user(request)
     
     service = get_folder_service()
-    service.move_folder(folder_id, data.parent_id, user["id"])
-    
+    service.move_folder(folder_id, data.parent_id, user["id"], data.sort_order)
+
     return {"status": "ok"}
 
 

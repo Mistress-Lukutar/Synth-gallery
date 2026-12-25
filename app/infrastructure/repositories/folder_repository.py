@@ -154,7 +154,7 @@ class FolderRepository(Repository):
             List of folder dicts
         '''
         cursor = self._execute(
-            'SELECT * FROM folders WHERE user_id = ? ORDER BY name',
+            'SELECT * FROM folders WHERE user_id = ? ORDER BY sort_order, name',
             (user_id,),
         )
         return [dict(row) for row in cursor.fetchall()]
@@ -169,7 +169,7 @@ class FolderRepository(Repository):
             List of child folder dicts
         '''
         cursor = self._execute(
-            'SELECT * FROM folders WHERE parent_id = ? ORDER BY name',
+            'SELECT * FROM folders WHERE parent_id = ? ORDER BY sort_order, name',
             (folder_id,),
         )
         return [dict(row) for row in cursor.fetchall()]
@@ -192,7 +192,7 @@ class FolderRepository(Repository):
                    JOIN users u ON f.user_id = u.id
                    WHERE f.user_id = ?
                       OR f.id IN (SELECT folder_id FROM folder_permissions WHERE user_id = ?)
-                   ORDER BY f.name''',
+                   ORDER BY f.sort_order, f.name''',
                 (user_id, user_id),
             )
         else:
@@ -202,7 +202,7 @@ class FolderRepository(Repository):
                    FROM folders f
                    JOIN users u ON f.user_id = u.id
                    WHERE f.user_id = ?
-                   ORDER BY f.name''',
+                   ORDER BY f.sort_order, f.name''',
                 (user_id,),
             )
 
@@ -235,22 +235,49 @@ class FolderRepository(Repository):
 
         return breadcrumbs
 
-    def move_to_folder(self, folder_id: str, new_parent_id: Optional[str]) -> bool:
+    def move_to_folder(
+        self,
+        folder_id: str,
+        new_parent_id: Optional[str],
+        sort_order: Optional[float] = None,
+    ) -> bool:
         '''Move folder to new parent (or make root).
 
         Args:
             folder_id: Folder to move
             new_parent_id: New parent (None for root)
+            sort_order: Manual tree position; None keeps the current value
 
         Returns:
             True if successful
         '''
-        cursor = self._execute(
-            'UPDATE folders SET parent_id = ? WHERE id = ?',
-            (new_parent_id, folder_id),
-        )
+        if sort_order is None:
+            cursor = self._execute(
+                'UPDATE folders SET parent_id = ? WHERE id = ?',
+                (new_parent_id, folder_id),
+            )
+        else:
+            cursor = self._execute(
+                'UPDATE folders SET parent_id = ?, sort_order = ? WHERE id = ?',
+                (new_parent_id, sort_order, folder_id),
+            )
         self._commit()
         return cursor.rowcount > 0
+
+    def max_child_sort_order(self, parent_id: Optional[str]) -> float:
+        '''Highest sort_order among siblings of the given parent (0 for root).'''
+        if parent_id is None:
+            row = self._execute(
+                'SELECT COALESCE(MAX(sort_order), 0) AS m FROM folders '
+                'WHERE parent_id IS NULL'
+            ).fetchone()
+        else:
+            row = self._execute(
+                'SELECT COALESCE(MAX(sort_order), 0) AS m FROM folders '
+                'WHERE parent_id = ?',
+                (parent_id,),
+            ).fetchone()
+        return float(row['m'])
 
     def exists(self, folder_id: str) -> bool:
         '''Check if folder exists.
@@ -417,7 +444,7 @@ class FolderRepository(Repository):
                 f.user_id = ?
                 OR f.id IN (SELECT folder_id FROM folder_permissions WHERE user_id = ?)
             )
-            ORDER BY f.name
+            ORDER BY f.sort_order, f.name
         ''', (folder_id, user_id, user_id))
         return [dict(row) for row in cursor.fetchall()]
 
@@ -539,7 +566,7 @@ class FolderRepository(Repository):
             JOIN users u ON f.user_id = u.id
             WHERE f.user_id = ?
                OR f.id IN (SELECT folder_id FROM folder_permissions WHERE user_id = ?)
-            ORDER BY f.name
+            ORDER BY f.sort_order, f.name
         '''
 
         params = (user_id, user_id, user_id, user_id, user_id)

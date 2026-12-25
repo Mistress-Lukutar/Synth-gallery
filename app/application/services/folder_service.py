@@ -143,13 +143,16 @@ class FolderService:
         folder_id: str,
         new_parent_id: Optional[str],
         user_id: int,
+        sort_order: Optional[float] = None,
     ) -> bool:
-        '''Move folder to new parent.
+        '''Move folder to new parent (and/or reposition among siblings).
 
         Args:
             folder_id: Folder to move
             new_parent_id: New parent folder ID (None for root)
             user_id: User making the request
+            sort_order: Manual tree position; None appends after the current
+                last sibling (re-parent) — reorder calls pass it explicitly
 
         Returns:
             True if successful
@@ -181,7 +184,9 @@ class FolderService:
                     detail='Cannot move folder into its own subfolder',
                 )
 
-        return self.folder_repo.move_to_folder(folder_id, new_parent_id)
+        if sort_order is None:
+            sort_order = self.folder_repo.max_child_sort_order(new_parent_id) + 1
+        return self.folder_repo.move_to_folder(folder_id, new_parent_id, sort_order)
 
     def _is_descendant(self, potential_descendant: str, ancestor: str) -> bool:
         '''Check if potential_descendant is a descendant of ancestor.'''
