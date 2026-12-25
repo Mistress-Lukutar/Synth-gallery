@@ -981,46 +981,6 @@ def test_new_message_drops_pending_vision(
 
 
 # ============================================================================
-# 5. Iteration cap
-# ============================================================================
-
-def test_tool_iteration_limit(
-    authenticated_client, csrf, db_connection, test_user, dek, monkeypatch
-):
-    _configure_provider(db_connection, test_user["id"], dek)
-    script = [
-        [
-            ToolCallsReady(
-                [ToolCall(f"c{i}", "list_folders", "{}")], ""
-            ),
-            TurnComplete(StopReason.TOOL_USE),
-        ]
-        for i in range(AiChatService.MAX_TOOL_ITERATIONS + 1)
-    ]
-    fake = FakeLLMClient(script)
-    monkeypatch.setattr(
-        ai_chat_service_module, "_get_llm_client", lambda protocol: fake
-    )
-    conversation = _create_conversation(authenticated_client, csrf)
-
-    response = _post_message(
-        authenticated_client, csrf, conversation["id"], "loop forever"
-    )
-    assert response.status_code == 200
-    events = _parse_sse(response.text)
-
-    errors = _events_by_name(events, "error")
-    assert errors[-1]["message"] == "tool iteration limit reached"
-    assert _events_by_name(events, "turn_done") == []
-    assert len(fake.requests) == AiChatService.MAX_TOOL_ITERATIONS
-
-    messages = AiChatRepository(db_connection).get_messages(conversation["id"])
-    last = messages[-1]
-    assert last["role"] == "assistant"
-    assert last["parts"][0]["text"] == "(stopped after tool iteration limit)"
-
-
-# ============================================================================
 # 6. / 7. Busy, missing DEK, provider not configured
 # ============================================================================
 
@@ -1287,8 +1247,9 @@ def test_partial_text_persisted_when_generator_closed(
             )
             received = []
             async for event in generator:
-                received.append(event)
-                break  # disconnect after the first token
+                if event[0] == "token":
+                    received.append(event)
+                    break  # disconnect after the first token
             await generator.aclose()
         finally:
             db.close()

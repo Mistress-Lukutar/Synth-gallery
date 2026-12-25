@@ -179,7 +179,6 @@ _turn_images: Dict[Tuple[str, str], Dict[str, tuple]] = {}
 class AiChatService:
     """Orchestrates one chat turn: LLM streaming + tool execution."""
 
-    MAX_TOOL_ITERATIONS = 255
     # Per-tool-result cap (SYNTH_TOOL_RESULT_LIMIT env); applied before the
     # tool message is persisted, so truncation is visible in the history.
     TOOL_RESULT_LIMIT = DEFAULT_TOOL_RESULT_LIMIT
@@ -816,7 +815,7 @@ class AiChatService:
                     "type": "context",
                     "item_ids": [str(item_id) for item_id in attached_item_ids],
                 })
-            self.chat_repo.add_message(conversation_id, "user", parts, **parent)
+            saved = self.chat_repo.add_message(conversation_id, "user", parts, **parent)
 
             user_message_count = sum(
                 1
@@ -828,6 +827,11 @@ class AiChatService:
 
             # A new user message invalidates hydrated images of past turns.
             self._clear_turn_images(conversation_id)
+
+            # Let the client bind its optimistic echo to the stored row: the
+            # streamed turn card is the final UI, no post-turn history refetch
+            # (and its full re-render) is needed for message ids.
+            yield ("user_message", {"id": saved["id"]})
 
             inner = self._run_llm_loop(user_id, dek, conversation_id)
             try:
@@ -1141,7 +1145,7 @@ class AiChatService:
                 else None
             )
 
-            for _iteration in range(self.MAX_TOOL_ITERATIONS):
+            while True:
                 endpoint = self.provider_service.get_active_endpoint(user_id, dek)
                 if endpoint is None:
                     yield ("error", {"message": "AI provider is not configured"})
@@ -1277,15 +1281,6 @@ class AiChatService:
                     },
                 )
                 return
-
-            # Iteration cap exhausted.
-            yield ("error", {"message": "tool iteration limit reached"})
-            self.chat_repo.add_message(
-                conversation_id,
-                "assistant",
-                [{"type": "text", "text": "(stopped after tool iteration limit)"}],
-            )
-            text_persisted = True
         except (GeneratorExit, asyncio.CancelledError):
             interrupted = True
             raise
