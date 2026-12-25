@@ -135,7 +135,11 @@ def get_item(item_id: str, request: Request):
 
         # Album membership for deep links: folder content lists exclude album
         # members, so a ?photo_id= link inside an album resolves through here.
-        item["album_ids"] = AlbumRepository(db).get_album_ids_for_item(item_id)
+        # Position lets the lightbox open the album at the linked photo.
+        item["albums"] = [
+            {"id": album_id, "position": position}
+            for album_id, position in AlbumRepository(db).get_album_memberships(item_id)
+        ]
 
         return item
     finally:

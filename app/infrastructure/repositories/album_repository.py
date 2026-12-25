@@ -279,3 +279,19 @@ class AlbumRepository(Repository):
             (item_id,),
         )
         return [row['album_id'] for row in cursor.fetchall()]
+
+    def get_album_memberships(self, item_id: str) -> list[tuple[str, int]]:
+        '''Album IDs containing the item with their reorder positions.
+
+        Args:
+            item_id: Item ID
+
+        Returns:
+            List of (album_id, position) tuples ordered by position.
+        '''
+        cursor = self._execute(
+            'SELECT album_id, position FROM album_items WHERE item_id = ? '
+            'ORDER BY position',
+            (item_id,),
+        )
+        return [(row['album_id'], row['position']) for row in cursor.fetchall()]
