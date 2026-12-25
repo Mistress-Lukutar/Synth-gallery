@@ -264,11 +264,11 @@ class TestNoteCover:
         assert notes[0]["thumbnail_url"].endswith(
             f"/files/{note['id']}/thumbnail")
 
-        # Thumbnail endpoint serves the cover's JPEG
+        # Thumbnail endpoint serves the cover's AVIF
         thumb = authenticated_client.get(f"/files/{note['id']}/thumbnail")
         assert thumb.status_code == 200
-        assert thumb.headers["content-type"] == "image/jpeg"
-        assert thumb.content[:2] == b"\xff\xd8"
+        assert thumb.headers["content-type"] == "image/avif"
+        assert thumb.content[4:8] == b"ftyp"
 
         # Clearing restores the placeholder contract
         resp = _put_json(authenticated_client,
@@ -336,7 +336,7 @@ class TestNoteCover:
         with login_as(client, second_user["username"], second_user["password"]):
             thumb = client.get(f"/files/{note['id']}/thumbnail")
             assert thumb.status_code == 200
-            assert thumb.headers["content-type"] == "image/jpeg"
+            assert thumb.headers["content-type"] == "image/avif"
 
     def test_deleting_cover_item_clears_reference(
             self, authenticated_client, test_folder, csrf_token,

@@ -167,7 +167,7 @@ class TestThumbnailAccess:
         response = authenticated_client.get(f"/files/{thumbnail_id}/thumbnail")
         
         assert response.status_code == 200
-        assert response.headers.get("content-type") == "image/jpeg"
+        assert response.headers.get("content-type") == "image/avif"
     
     def test_thumbnail_requires_same_permissions_as_original(
         self,
@@ -249,7 +249,7 @@ class TestUnifiedFileEndpoint:
         response = authenticated_client.get(f"/files/{photo_id}/thumbnail")
         
         assert response.status_code == 200
-        assert response.headers.get("content-type") == "image/jpeg"
+        assert response.headers.get("content-type") == "image/avif"
     
     def test_unified_endpoint_requires_auth(self):
         """Unified endpoint should require authentication."""

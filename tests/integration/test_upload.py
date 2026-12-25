@@ -244,8 +244,8 @@ class TestFileRetrieval:
         response = authenticated_client.get(f"/files/{thumbnail_name}/thumbnail")
         
         assert response.status_code == 200
-        assert response.headers.get("content-type") == "image/jpeg"
-    
+        assert response.headers.get("content-type") == "image/avif"
+
     def test_unauthenticated_cannot_retrieve_file(
         self,
         uploaded_photo: dict

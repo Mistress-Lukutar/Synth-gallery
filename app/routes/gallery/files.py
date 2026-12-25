@@ -31,6 +31,17 @@ logger = get_logger(__name__)
 storage = get_storage()
 
 
+def _thumbnail_content_type(data: bytes) -> str:
+    '''Sniff the stored thumbnail envelope: AVIF images, JPEG videos/legacy.'''
+    if data[:2] == b'\xff\xd8':
+        return 'image/jpeg'
+    if data[4:8] == b'ftyp' and data[8:12] in (b'avif', b'avis'):
+        return 'image/avif'
+    if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        return 'image/webp'
+    return 'application/octet-stream'
+
+
 def _client_accepts_jxl(request: Request) -> bool:
     '''Return True if the request explicitly accepts image/jxl.'''
     accept = request.headers.get('Accept', '')
@@ -482,10 +493,6 @@ async def get_file_thumbnail(item_id: str, request: Request):
         if not await regenerate_thumbnail(thumb_item_id, user['id']):
             raise HTTPException(status_code=404, detail='Thumbnail unavailable')
 
-    # Thumbnails are always generated as JPEG, regardless of the original
-    # content type (e.g. image/jxl).
-    thumbnail_content_type = 'image/jpeg'
-
     data = await storage.download(thumb_item_id, 'thumbnails')
     try:
         decrypted_data = EncryptionService.decrypt_bytes(data, dek)
@@ -493,6 +500,9 @@ async def get_file_thumbnail(item_id: str, request: Request):
         raise HTTPException(
             status_code=500, detail=f'Thumbnail decryption failed: {exc}'
         )
+    # Format follows the stored envelope: images are AVIF since the
+    # format switch; videos (ffmpeg) and pre-switch uploads stay JPEG.
+    thumbnail_content_type = _thumbnail_content_type(decrypted_data)
 
     headers = {
         'Content-Type': thumbnail_content_type,
