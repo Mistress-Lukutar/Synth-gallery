@@ -133,7 +133,11 @@ async function copyLink(): Promise<void> {
   const base = window.__SYNTH_BASE_URL__ ?? '/'
   // Shortened deep link: the SPA resolves folder/album from the item itself.
   const params = new URLSearchParams({ item_id: String(card.id) })
-  const url = `${location.origin}${base}?${params.toString()}`
+  // Public origin when SYNTH_EXTERNAL_HOST is configured (legacy
+  // window.SYNTH_EXTERNAL_HOST), otherwise the origin we are served from.
+  const external = window.__SYNTH_EXTERNAL_HOST__
+  const origin = external ? `https://${external}` : location.origin
+  const url = `${origin}${base}?${params.toString()}`
   try {
     await navigator.clipboard.writeText(url)
     markCopied()

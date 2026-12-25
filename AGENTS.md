@@ -32,9 +32,10 @@ lives in `docs/vue3-architecture.md`.
   searchQuery, webauthn), `composables/useMasonry.ts`.
 - **Serving**: Vite builds to `app/static/dist`; `app/main.py` `spa_fallback`
   catch-all serves `index.html` for client-side routes (API-prefix 404 guard,
-  absolute asset rewrite, injects `window.__SYNTH_BASE_URL__` and
-  `window.__SYNTH_USE_JXL__`). `GET /tags` still 302-redirects to
-  `/?view=tags` for old bookmarks.
+  absolute asset rewrite, injects `window.__SYNTH_BASE_URL__`,
+  `window.__SYNTH_USE_JXL__` and `window.__SYNTH_EXTERNAL_HOST__` — the
+  public origin (`SYNTH_EXTERNAL_HOST`) used for share/copy links).
+  `GET /tags` still 302-redirects to `/?view=tags` for old bookmarks.
 - **Auth model unchanged**: cookie session + double-submit CSRF + server-side
   DEK; JSON auth endpoints under `/api/auth/*`.
 - **Dev loop**: `uvicorn app.main:app --port 8008` + `cd web && npm run dev`

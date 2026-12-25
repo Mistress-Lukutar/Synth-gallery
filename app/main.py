@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import BASE_DIR, ROOT_PATH, USE_JXL
+from .config import BASE_DIR, EXTERNAL_HOST, ROOT_PATH, USE_JXL
 from .database import init_db, cleanup_expired_sessions
 from .middleware import AuthMiddleware, CSRFMiddleware, BasePathMiddleware, SecurityHeadersMiddleware, RateLimitMiddleware
 from .infrastructure.services.backup import backup_scheduler
@@ -101,6 +101,7 @@ async def spa_fallback(full_path: str) -> HTMLResponse:
     html = html.replace(
         "</head>",
         f'<script>window.__SYNTH_BASE_URL__ = "{base}";'
-        f"window.__SYNTH_USE_JXL__ = {str(USE_JXL).lower()};</script></head>",
+        f"window.__SYNTH_USE_JXL__ = {str(USE_JXL).lower()};"
+        f'window.__SYNTH_EXTERNAL_HOST__ = "{EXTERNAL_HOST}";</script></head>',
     )
     return HTMLResponse(html)

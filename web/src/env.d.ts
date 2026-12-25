@@ -11,4 +11,6 @@ declare interface Window {
   __SYNTH_BASE_URL__?: string
   /** JPEG XL transcoding flag injected by the backend (legacy SYNTH_USE_JXL). */
   __SYNTH_USE_JXL__?: boolean
+  /** Public origin (SYNTH_EXTERNAL_HOST) for share/copy links; empty = current origin. */
+  __SYNTH_EXTERNAL_HOST__?: string
 }
