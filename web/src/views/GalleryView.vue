@@ -11,6 +11,7 @@ import { getAlbum, type AlbumDetail } from '../api/endpoints/albums'
 import { getItemRecord } from '../api/endpoints/items'
 import { searchItems, searchTags, type SearchResultCard } from '../api/endpoints/search'
 import type { GalleryCard, Tag } from '../api/types'
+import { sortCardsByDate } from '../composables/useMasonry'
 import { applySuggestionToInput, parseSearchQuery } from '../lib/searchQuery'
 import { useGalleryNav } from '../composables/useGalleryNav'
 import AlbumModal from '../components/gallery/AlbumModal.vue'
@@ -162,8 +163,11 @@ async function loadAlbumMembers(force = false): Promise<void> {
 
 watch(displayedCards, () => void loadAlbumMembers(), { immediate: true })
 
+// Same order function as the masonry grid (sortCardsByDate) applied to the
+// same card list, then albums expanded in place — arrows walk exactly the
+// grid timeline, no second date rule to drift.
 const navOrder = computed<GalleryCard[]>(() =>
-  displayedCards.value.flatMap((card) =>
+  sortCardsByDate(displayedCards.value, gallery.sortMode).flatMap((card) =>
     card.type === 'album'
       ? (albumMembers.value[card.id] ?? []).map(albumItemToCard)
       : [card],
