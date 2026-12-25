@@ -430,8 +430,9 @@ class TestCoverHiddenFromListings:
 
         content = authenticated_client.get(
             f"/api/folders/{parent}/content").json()
-        subfolders = [i for i in content["items"] if i.get("type") == "folder"]
+        subfolders = content["subfolders"]
         assert subfolders[0]["item_count"] == 1  # the note, not its cover
+        assert not [i for i in content["items"] if i.get("type") == "folder"]
 
     def test_cover_hidden_from_tag_search(self, authenticated_client,
                                           db_connection, test_folder,

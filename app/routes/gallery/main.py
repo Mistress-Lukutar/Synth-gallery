@@ -68,19 +68,11 @@ def get_folder_content_api(
         
         # Build flat items list for SPA (unified structure)
         items = []
-        
-        # Add subfolders
+
+        # Subfolders travel in the dedicated `subfolders` key (rendered as
+        # tiles by the gallery); they are NOT items and must not enter the
+        # items list — the grid would render them as empty media cards.
         folder_contents = folder_service.get_folder_contents(folder_id, user["id"])
-        for folder in folder_contents["subfolders"]:
-            # Get actual item count (not just photos)
-            item_count = item_service.count_items_by_folder(folder["id"])
-            items.append({
-                "type": "folder",
-                "id": folder["id"],
-                "name": folder["name"],
-                "item_count": item_count,
-                "user_id": folder.get("user_id"),
-            })
 
         # Add albums (dedicated albums table; not an items.type yet).
         for album in folder_contents["albums"]:
