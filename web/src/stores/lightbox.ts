@@ -5,6 +5,25 @@ import type { GalleryCard, ItemCardItem } from '../api/types'
 
 const MAX_ZOOM = 5
 
+/** Album member -> lightbox nav card (media rendering only needs these). */
+export function albumItemToCard(item: AlbumDetail['items'][number]): ItemCardItem {
+  return {
+    type: 'item',
+    item_type: 'media',
+    id: item.id,
+    title: item.title || null,
+    original_name: item.title || null,
+    media_type: item.media_type === 'video' ? 'video' : 'image',
+    content_type: null,
+    thumb_width: item.thumb_width,
+    thumb_height: item.thumb_height,
+    uploaded_at: null,
+    taken_at: item.taken_at,
+    has_thumbnail: true,
+    thumbnail_url: null,
+  }
+}
+
 /** Album context for the lightbox bars + edit-album button. */
 export interface AlbumContext {
   albumId: string
@@ -26,6 +45,8 @@ export const useLightboxStore = defineStore('lightbox', () => {
   const albumContext = ref<AlbumContext | null>(null)
   const emptyAlbum = ref(false)
   const albumEditorOpen = ref(false)
+  /** Offset of the album's first member inside navCards (bars highlight). */
+  const albumStart = ref(-1)
 
   const current = computed<GalleryCard | null>(() => navCards.value[index.value] ?? null)
   const isNote = computed(
@@ -45,40 +66,27 @@ export const useLightboxStore = defineStore('lightbox', () => {
     open.value = true
     detailsOpen.value = false
     albumContext.value = null
+    albumStart.value = -1
     emptyAlbum.value = false
     albumEditorOpen.value = false
     resetZoom()
   }
 
-  /** Album item -> lightbox nav card (media rendering only needs these). */
-  function albumNavCard(item: AlbumDetail['items'][number]): ItemCardItem {
-    return {
-      type: 'item',
-      item_type: 'media',
-      id: item.id,
-      title: item.title || null,
-      original_name: item.title || null,
-      media_type: item.media_type === 'video' ? 'video' : 'image',
-      content_type: null,
-      thumb_width: item.thumb_width,
-      thumb_height: item.thumb_height,
-      uploaded_at: null,
-      taken_at: item.taken_at,
-      has_thumbnail: true,
-      thumbnail_url: null,
-    }
-  }
-
   /**
    * Open an album in the lightbox. `matchingItemIds` (tag search) filters
    * the album down to the items that matched the query. `focusItemId`
-   * (deep links) starts at that member instead of the first one. Empty
+   * (deep links) starts at that member instead of the first one.
+   *
+   * `navOrder` is the flat folder order (albums expanded in place of their
+   * card): arrows then walk the whole folder, so albums are neither skipped
+   * nor a trap. Without it the album keeps its own internal order. Empty
    * albums open the placeholder view.
    */
   function openAlbum(
     album: AlbumDetail,
     matchingItemIds?: string[] | null,
     focusItemId?: string | null,
+    navOrder?: GalleryCard[],
   ): void {
     let items = album.items
     if (matchingItemIds && matchingItemIds.length) {
@@ -93,13 +101,24 @@ export const useLightboxStore = defineStore('lightbox', () => {
       emptyAlbum.value = true
       navCards.value = []
       index.value = 0
+      albumStart.value = -1
       open.value = true
       return
     }
     emptyAlbum.value = false
-    navCards.value = items.map(albumNavCard)
-    const focusAt = focusItemId ? items.findIndex((it) => it.id === focusItemId) : -1
-    index.value = focusAt >= 0 ? focusAt : 0
+    if (navOrder && navOrder.length) {
+      navCards.value = navOrder
+      albumStart.value = navOrder.findIndex((c) => c.id === items[0].id)
+      const focusAt = focusItemId
+        ? navOrder.findIndex((c) => c.id === focusItemId)
+        : albumStart.value
+      index.value = focusAt >= 0 ? focusAt : 0
+    } else {
+      navCards.value = items.map(albumItemToCard)
+      albumStart.value = 0
+      const focusAt = focusItemId ? items.findIndex((it) => it.id === focusItemId) : -1
+      index.value = focusAt >= 0 ? focusAt : 0
+    }
     open.value = true
   }
 
@@ -114,6 +133,7 @@ export const useLightboxStore = defineStore('lightbox', () => {
     open.value = false
     detailsOpen.value = false
     albumContext.value = null
+    albumStart.value = -1
     emptyAlbum.value = false
     albumEditorOpen.value = false
     resetZoom()
@@ -148,6 +168,7 @@ export const useLightboxStore = defineStore('lightbox', () => {
     current,
     isNote,
     albumContext,
+    albumStart,
     emptyAlbum,
     albumEditorOpen,
     openWith,

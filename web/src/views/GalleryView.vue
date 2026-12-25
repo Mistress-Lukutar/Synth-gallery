@@ -7,11 +7,10 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiSend } from '../api/client'
-import { getAlbum } from '../api/endpoints/albums'
+import { getAlbum, type AlbumDetail } from '../api/endpoints/albums'
 import { getItemRecord } from '../api/endpoints/items'
 import { searchItems, searchTags, type SearchResultCard } from '../api/endpoints/search'
-import type { GalleryCard, ItemCardItem, Tag } from '../api/types'
-import { sortCardsByDate } from '../composables/useMasonry'
+import type { GalleryCard, Tag } from '../api/types'
 import { applySuggestionToInput, parseSearchQuery } from '../lib/searchQuery'
 import { useGalleryNav } from '../composables/useGalleryNav'
 import AlbumModal from '../components/gallery/AlbumModal.vue'
@@ -26,7 +25,7 @@ import AppSidebar from '../components/layout/AppSidebar.vue'
 import { useAiChatStore } from '../stores/aiChat'
 import { useFoldersStore } from '../stores/folders'
 import { useGalleryStore } from '../stores/gallery'
-import { useLightboxStore } from '../stores/lightbox'
+import { albumItemToCard, useLightboxStore } from '../stores/lightbox'
 import { useUiStore } from '../stores/ui'
 
 const route = useRoute()
@@ -139,23 +138,38 @@ onMounted(() => {
   if (typeof q === 'string' && q) gallery.searchQuery = q
 })
 
-/** Lightbox navigation order: media items (notes/albums arrive later). */
-const mediaNavOrder = computed(() =>
-  sortCardsByDate(
-    displayedCards.value.filter(
-      (c) => c.type === 'item' && (c as ItemCardItem).item_type !== 'note',
-    ),
-    gallery.sortMode,
+/**
+ * Flat lightbox navigation order: the whole folder in grid order with album
+ * cards expanded in place of their members — arrows then walk photos and
+ * albums freely, entering and leaving albums included (no skips, no traps).
+ */
+const albumMembers = ref<Record<string, AlbumDetail['items']>>({})
+
+async function loadAlbumMembers(force = false): Promise<void> {
+  const albums = displayedCards.value.filter((c) => c.type === 'album')
+  await Promise.all(
+    albums.map(async (card) => {
+      if (!force && albumMembers.value[card.id]) return
+      try {
+        const album = await getAlbum(card.id)
+        albumMembers.value = { ...albumMembers.value, [card.id]: album.items }
+      } catch {
+        // Album fetch failure: the album card simply stays unexpanded.
+      }
+    }),
+  )
+}
+
+watch(displayedCards, () => void loadAlbumMembers(), { immediate: true })
+
+const navOrder = computed<GalleryCard[]>(() =>
+  displayedCards.value.flatMap((card) =>
+    card.type === 'album'
+      ? (albumMembers.value[card.id] ?? []).map(albumItemToCard)
+      : [card],
   ),
 )
 
-function isMediaCard(card: GalleryCard): boolean {
-  return card.type === 'item' && (card as ItemCardItem).item_type === 'media'
-}
-
-function isNoteCard(card: GalleryCard): boolean {
-  return card.type === 'item' && (card as ItemCardItem).item_type === 'note'
-}
 
 /** Open an album in the lightbox (tag-search matches filter the contents). */
 async function openAlbumFromCard(card: GalleryCard): Promise<void> {
@@ -163,10 +177,11 @@ async function openAlbumFromCard(card: GalleryCard): Promise<void> {
   const matching = (card as SearchResultCard).matching_item_ids ?? null
   try {
     const album = await getAlbum(card.id)
-    lightbox.openAlbum(album, matching)
+    await loadAlbumMembers()
     // Mirror the legacy pushState so the URL stays deep-linkable.
     const allowed = matching?.length ? new Set(matching) : null
     const first = album.items.find((it) => !allowed || allowed.has(it.id))
+    lightbox.openAlbum(album, matching, first?.id ?? null, navOrder.value)
     const query = { ...route.query }
     delete query.photo_id
     if (first) query.item_id = first.id
@@ -177,19 +192,19 @@ async function openAlbumFromCard(card: GalleryCard): Promise<void> {
   }
 }
 
-function onOpenItem(card: GalleryCard): void {
+async function onOpenItem(card: GalleryCard): Promise<void> {
   // While anything is selected, clicks toggle selection instead of opening.
   if (gallery.hasSelection) {
     gallery.toggleCardSelection(card)
     return
   }
-  if (isMediaCard(card)) {
-    lightbox.openWith(card, mediaNavOrder.value)
-  } else if (card.type === 'album') {
-    void openAlbumFromCard(card)
-  } else if (isNoteCard(card)) {
-    // Notes are documents: single-card order, no arrow navigation.
-    lightbox.openWith(card, [card])
+  // The flat nav order expands album cards; make sure members are cached
+  // before snapshotting the order into the lightbox.
+  await loadAlbumMembers()
+  if (card.type === 'album') {
+    await openAlbumFromCard(card)
+  } else {
+    lightbox.openWith(card, navOrder.value)
   }
 }
 
@@ -243,8 +258,8 @@ watch(
       const card = content.items.find((c) => c.type === 'item' && c.id === itemId)
       if (card) {
         deepLinkTried = null
-        if (isMediaCard(card)) lightbox.openWith(card, mediaNavOrder.value)
-        else if (isNoteCard(card)) lightbox.openWith(card, [card])
+        await loadAlbumMembers()
+        lightbox.openWith(card, navOrder.value)
         return
       }
     }
@@ -257,7 +272,8 @@ watch(
         // position; the photo's folder stays open behind the lightbox.
         await applyDeepLinkFolder(record.folder_id, itemId)
         const album = await getAlbum(record.albums[0].id)
-        lightbox.openAlbum(album, null, itemId)
+        await loadAlbumMembers()
+        lightbox.openAlbum(album, null, itemId, navOrder.value)
         return
       }
       if (record.folder_id) {
@@ -320,6 +336,8 @@ async function refreshFolder(): Promise<void> {
   if (gallery.folderId) {
     await gallery.loadContent(gallery.folderId)
     void folders.load()
+    // Album edits change members: refresh the nav-order expansion cache.
+    void loadAlbumMembers(true)
   }
 }
 

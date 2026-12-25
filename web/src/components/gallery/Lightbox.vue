@@ -236,7 +236,7 @@ const mediaStyle = () => ({
           v-for="(pid, i) in lightbox.albumContext.photoIds"
           :key="pid"
           class="album-bar"
-          :class="{ active: i === lightbox.index }"
+          :class="{ active: i === lightbox.index - lightbox.albumStart }"
         ></div>
       </div>
     </div>
