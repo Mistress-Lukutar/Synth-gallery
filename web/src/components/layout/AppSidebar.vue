@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
- * Gallery sidebar: logo, AI Chat / Tags toggles, folder tree
- * (My Folders + Shared with me), user block. Mirrors base.html markup.
+ * Gallery sidebar: logo, AI Chat toggle, folder tree
+ * (My Folders + Shared with me), More flyout (extra features, Tags for
+ * now), user block. Mirrors base.html markup.
  */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { useFoldersStore } from '../../stores/folders'
@@ -22,6 +23,21 @@ const auth = useAuthStore()
 const folders = useFoldersStore()
 const ui = useUiStore()
 const route = useRoute()
+
+// More flyout: opens on hover (CSS); the panel is fixed-positioned right
+// of the button (the sidebar clips absolutely-positioned children), so its
+// anchor is measured when the pointer enters the block.
+const moreBtn = ref<HTMLElement | null>(null)
+const panelStyle = ref<Record<string, string>>({})
+
+function placePanel(): void {
+  const rect = moreBtn.value?.getBoundingClientRect()
+  if (!rect) return
+  panelStyle.value = {
+    left: `${Math.round(rect.right)}px`,
+    top: `${Math.round(rect.top)}px`,
+  }
+}
 
 const ownFolders = computed(() =>
   folders.tree.filter((f) => (f.permission ?? 'owner') === 'owner'),
@@ -54,19 +70,6 @@ const sharedFolders = computed(() =>
       <span>AI Chat</span>
     </button>
 
-    <RouterLink
-      class="sidebar-ai-btn"
-      :class="{ active: route.query.view === 'tags' }"
-      :to="{ path: '/', query: { view: 'tags' } }"
-      title="Tags"
-    >
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
-        <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.83z" />
-        <line x1="7" y1="7" x2="7.01" y2="7" />
-      </svg>
-      <span>Tags</span>
-    </RouterLink>
-
     <div class="folder-tree">
       <div class="folder-section">
         <div class="folder-section-header">My Folders</div>
@@ -85,6 +88,51 @@ const sharedFolders = computed(() =>
       <div v-if="sharedFolders.length" class="folder-section">
         <div class="folder-section-header">Shared with me</div>
         <FolderTree :nodes="sharedFolders" @navigate="emit('navigate', $event)" />
+      </div>
+    </div>
+
+    <!-- More flyout: hover opens a panel right of the button with
+         additional features; Tags lives here for now -->
+    <div class="sidebar-more" @mouseenter="placePanel">
+      <button
+        ref="moreBtn"
+        class="sidebar-ai-btn sidebar-more-btn"
+        type="button"
+        title="More"
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18">
+          <circle cx="5" cy="12" r="1.6" fill="currentColor" />
+          <circle cx="12" cy="12" r="1.6" fill="currentColor" />
+          <circle cx="19" cy="12" r="1.6" fill="currentColor" />
+        </svg>
+        <span>More</span>
+        <svg
+          class="sidebar-more-arrow"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          width="14"
+          height="14"
+        >
+          <polyline points="9 6 15 12 9 18" />
+        </svg>
+      </button>
+      <div class="sidebar-more-panel" :style="panelStyle">
+        <RouterLink
+          class="sidebar-ai-btn"
+          :class="{ active: route.query.view === 'tags' }"
+          :to="{ path: '/', query: { view: 'tags' } }"
+          title="Tags"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
+            <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.83z" />
+            <line x1="7" y1="7" x2="7.01" y2="7" />
+          </svg>
+          <span>Tags</span>
+        </RouterLink>
       </div>
     </div>
 

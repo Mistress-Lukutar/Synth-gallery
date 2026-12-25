@@ -42,6 +42,15 @@ const folder = computed(() => gallery.content?.folder ?? null)
 const subfolders = computed(() => gallery.content?.subfolders ?? [])
 const displayedCards = computed(() => gallery.searchResults ?? gallery.content?.items ?? [])
 const tagsViewRequested = computed(() => route.query.view === 'tags')
+// Folder-unrelated screens (tags view) must not keep a folder highlighted
+// in the tree (legacy syncTagsSidebarHighlight parity).
+watch(
+  tagsViewRequested,
+  (isTags) => {
+    if (isTags) folders.setActive(null)
+  },
+  { immediate: true },
+)
 const headerTitle = computed(() =>
   gallery.isSearchActive ? `Search: "${gallery.searchQuery.trim()}"` : 'Gallery',
 )

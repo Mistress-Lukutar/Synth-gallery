@@ -5944,6 +5944,42 @@ a.sidebar-ai-btn:hover {
     color: var(--text);
 }
 
+/* "More" flyout at the sidebar bottom (above the user block): hover opens
+   a panel with additional features. Fixed, right of the button (anchor set
+   in AppSidebar on mouseenter) — the sidebar's overflow:hidden would clip
+   an absolutely-positioned child; hover-only keeps it from sticking after
+   the pointer leaves. */
+.sidebar-more {
+    position: relative;
+    flex-shrink: 0;
+}
+
+.sidebar-more-btn .sidebar-more-arrow {
+    margin-left: auto;
+    opacity: 0.6;
+}
+
+.sidebar-more-panel {
+    position: fixed;
+    display: none;
+    min-width: 160px;
+    padding: 0.25rem;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 6px 0 24px rgba(0, 0, 0, 0.45);
+    z-index: 165;
+}
+
+.sidebar-more:hover .sidebar-more-panel {
+    display: block;
+}
+
+.sidebar-more-panel .sidebar-ai-btn {
+    width: 100%;
+    margin: 0;
+}
+
 /* [[tag]] wiki-links inside rendered tag descriptions */
 .markdown-preview .tag-link {
     color: var(--accent);
