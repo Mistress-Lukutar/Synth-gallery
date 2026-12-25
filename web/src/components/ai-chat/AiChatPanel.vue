@@ -4,11 +4,14 @@
  * buildPanel). State + streaming live in stores/aiChat.ts; this component
  * only renders and forwards user intents.
  *
- * The conversation list is teleported to <body> (legacy buildPanel detaches
- * it from the panel: the panel is a stacking context and a descendant can
- * never paint below it — inside the panel the drawer would slide above the
- * chat). Open state is mirrored onto <body> classes so the CSS push rules
- * and the drawer visibility work (legacy syncBodyClasses).
+ * Desktop: the conversation list is an in-panel column — opening it takes
+ * space inside the fixed-width panel (the chat content shifts aside),
+ * never covering the folder tree and never resizing the panel. Mobile
+ * (<901px): it stays a fixed overlay drawer sliding in from the left edge.
+ * Open state is mirrored onto <body> classes (legacy syncBodyClasses).
+ *
+ * The panel width is user-resizable via a drag handle on its right edge
+ * (--ai-chat-w, persisted in localStorage).
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { PROTOCOL_LABELS } from './protocolLabels'
@@ -27,6 +30,52 @@ const ui = useUiStore()
 const listVisible = ref(false)
 const agentMenuOpen = ref(false)
 const composer = ref<InstanceType<typeof Composer> | null>(null)
+const resizing = ref(false)
+
+// --- width resize -------------------------------------------------------------
+const WIDTH_KEY = 'ai-chat-width'
+const WIDTH_MIN = 300
+const WIDTH_MAX = 900
+
+function widthBounds(): { min: number; max: number } {
+  // Always leave room for the sidebar plus a usable gallery column.
+  const max = Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, window.innerWidth - 260 - 280))
+  return { min: WIDTH_MIN, max }
+}
+
+function applyWidth(px: number): void {
+  const { min, max } = widthBounds()
+  const clamped = Math.min(max, Math.max(min, px))
+  document.documentElement.style.setProperty('--ai-chat-w', `${Math.round(clamped)}px`)
+}
+
+function onResizeStart(event: PointerEvent): void {
+  if (event.button !== 0) return
+  event.preventDefault()
+  const startX = event.clientX
+  const rootStyle = getComputedStyle(document.documentElement)
+  const startW = parseFloat(rootStyle.getPropertyValue('--ai-chat-w')) || 480
+  resizing.value = true
+  document.body.classList.add('ai-chat-resizing')
+
+  const onMove = (ev: PointerEvent): void => {
+    // The handle sits on the panel's right edge: dragging left shrinks
+    // the panel, dragging right widens it.
+    applyWidth(startW + (ev.clientX - startX))
+  }
+  const onUp = (): void => {
+    resizing.value = false
+    document.body.classList.remove('ai-chat-resizing')
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    const current = parseFloat(
+      getComputedStyle(document.documentElement).getPropertyValue('--ai-chat-w'),
+    )
+    if (current) localStorage.setItem(WIDTH_KEY, String(Math.round(current)))
+  }
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
+}
 
 // --- body class sync (desktop push rules + drawer visibility) --------------
 function syncBodyClasses(): void {
@@ -121,8 +170,10 @@ function onDocClick(e: MouseEvent): void {
 }
 
 onMounted(() => {
-  // Opening the panel refreshes settings → agents and the conversation list
-  // (legacy open()), then focuses the composer.
+  // Restore the user's panel width, then refresh settings → agents and the
+  // conversation list (legacy open()) and focus the composer.
+  const saved = Number(localStorage.getItem(WIDTH_KEY))
+  if (saved > 0) applyWidth(saved)
   void store.load()
   document.addEventListener('click', onDocClick)
   void nextTick(() => composer.value?.focus())
@@ -135,28 +186,36 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="ai-chat-panel">
-    <!-- Detached list drawer (paints below the panel on desktop, above on mobile) -->
-    <Teleport to="body">
-      <aside class="ai-chat-list">
-        <div class="ai-chat-list-header">
-          <span class="ai-chat-list-title">Chats</span>
-          <button
-            type="button"
-            class="ai-chat-icon-btn ai-chat-list-close"
-            title="Close chat list"
-            aria-label="Close chat list"
-            @click="listVisible = false"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
-          <button type="button" class="btn btn-small" @click="resetToDraft">New chat</button>
-        </div>
-        <ConversationList @select="onSelectConversation" />
-      </aside>
-    </Teleport>
+    <!-- Desktop: width drag handle on the panel's right edge -->
+    <div
+      class="ai-chat-resize"
+      :class="{ dragging: resizing }"
+      title="Drag to resize"
+      aria-label="Resize chat panel"
+      @pointerdown="onResizeStart"
+    ></div>
+
+    <!-- Conversation list: in-panel column on desktop (widens the panel and
+         pushes the content), fixed overlay drawer on mobile -->
+    <aside class="ai-chat-list">
+      <div class="ai-chat-list-header">
+        <span class="ai-chat-list-title">Chats</span>
+        <button
+          type="button"
+          class="ai-chat-icon-btn ai-chat-list-close"
+          title="Close chat list"
+          aria-label="Close chat list"
+          @click="listVisible = false"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+        <button type="button" class="btn btn-small" @click="resetToDraft">New chat</button>
+      </div>
+      <ConversationList @select="onSelectConversation" />
+    </aside>
 
     <div class="ai-chat-inner">
       <div class="ai-chat-main">

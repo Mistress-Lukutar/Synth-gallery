@@ -5967,8 +5967,38 @@ a.sidebar-ai-btn:hover {
     box-shadow: 6px 0 24px rgba(0, 0, 0, 0.45);
     z-index: 160;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     overflow: hidden;
+}
+
+/* Right-edge width drag handle (desktop only — the mobile panel is
+   full-width, so resizing does not apply). Dragging left shrinks the
+   panel; the handle sits on the panel's viewport-facing edge. */
+.ai-chat-resize {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    width: 6px;
+    z-index: 6;
+    cursor: col-resize;
+    touch-action: none;
+}
+
+.ai-chat-resize:hover,
+.ai-chat-resize.dragging {
+    background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+body.ai-chat-resizing {
+    user-select: none;
+    cursor: col-resize;
+}
+
+@media (max-width: 900px) {
+    .ai-chat-resize {
+        display: none;
+    }
 }
 
 /* Desktop: the open panel pushes the page content aside instead of
@@ -5979,32 +6009,45 @@ a.sidebar-ai-btn:hover {
         margin-left: calc(260px + var(--ai-chat-w));
     }
 
-    /* Desktop: the list is a fixed 260px drawer flush with the panel's
-       left edge; z 155 puts it between the sidebar (150) and the panel
-       (160), so it slides out leftward from under the panel and covers
-       the sidebar exactly. The `body ` prefix outranks the base
-       .ai-chat-list rule regardless of source order. */
+    /* The conversation list is an in-panel column: opening it takes space
+       inside the fixed-width panel (the chat content shifts/shrinks), so
+       it never covers the folder tree and the panel itself never changes
+       size. Closed state hides via a negative margin; the list keeps its
+       260px width so nothing squeezes mid-slide. */
     body .ai-chat-list {
+        position: relative;
+        top: auto;
+        bottom: auto;
+        left: auto;
         width: 260px;
-        z-index: 155;
+        flex-shrink: 0;
+        margin-left: -260px;
+        transform: none;
+        visibility: visible;
+        z-index: auto;
+        box-shadow: none;
+        transition: margin-left 0.3s ease;
+    }
+
+    body.ai-chat-open.ai-chat-list-open .ai-chat-list {
+        margin-left: 0;
     }
 }
 
 .ai-chat-inner {
     display: flex;
     flex-direction: row;
-    width: 100%;
+    flex: 1 1 0;
+    min-width: 0;
     height: 100%;
     min-height: 0;
 }
 
-/* Left chat-list column. A detached <body> child (buildPanel moves it
-   out of the panel): the panel is a stacking context (fixed + z-index)
-   and a descendant can never paint below it, so inside the panel the
-   slide-in would draw above the chat. Base z 165 = above the mobile
-   panel (160); desktop overrides to 155 = between sidebar (150) and
-   panel (160). Closed state hides behind the panel edge (desktop); the
-   max-width:900px block parks it off the left edge instead. */
+/* Left chat-list column. Base rules serve the mobile overlay drawer
+   (fixed, z 165 above the panel content, parked off the left edge and
+   slid in by the list-open body class). Desktop overrides everything in
+   the min-width:901px block: an in-panel flex column hidden by a
+   negative margin. */
 .ai-chat-list {
     display: flex;
     position: fixed;

@@ -551,15 +551,14 @@ the default assistant (no agent = every tool, generic prompt).
   (`app/static/js/ai-agents-icons.js`) and must stay in sync. A restored
   agent (from `active_agent_id` or the conversation) updates the welcome
   placeholder too, not just the header chip.
-- **Desktop (≥901px)**: the chat list is a fixed 260px drawer flush with
-  the panel's left edge, sliding out leftward **from under the panel**
-  (`translateX(100%)` closed) and covering the sidebar exactly. The
-  drawer is detached to `document.body` in `buildPanel` — the panel is
-  a stacking context (fixed + z-index) and a descendant can never paint
-  below it, so inside the panel the slide-in would draw above the chat.
-  Root-level z-order: sidebar 150 < drawer 155 < panel 160 (mobile:
-  drawer 165 above the panel); the open/closed state is mirrored onto
-  `body.ai-chat-open.ai-chat-list-open` by `syncBodyClasses`.
+- **Desktop (≥901px)**: the chat list is an **in-panel column** — opening
+  it takes space inside the fixed-width panel (the chat content shifts
+  aside; the panel itself and the page push never change), so it never
+  covers the folder tree; closed state hides via a negative margin. The
+  panel width is user-resizable via a drag handle on its right edge
+  (`--ai-chat-w`, persisted in localStorage `ai-chat-width`). The
+  open/closed state is mirrored onto `body.ai-chat-open.ai-chat-list-open`
+  by `syncBodyClasses`.
   Conversations
   render grouped by agent (`groupConversationsByAgent` in `ai-chat.js`):
   one collapsible block per agent (default assistant first, agents in
