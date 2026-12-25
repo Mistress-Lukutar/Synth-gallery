@@ -75,7 +75,11 @@ async function load(): Promise<void> {
   draftDescription.value = details.description ?? ''
 }
 
-watch(currentId, () => void load(), { immediate: true })
+// Load only while the panel is actually open: fast lightbox navigation must
+// not fire metadata/tags/suggestions per step behind a closed panel.
+watch(currentId, () => {
+  if (lightbox.detailsOpen) void load()
+})
 watch(
   () => lightbox.detailsOpen,
   (open) => {
