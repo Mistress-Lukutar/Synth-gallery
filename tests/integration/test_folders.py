@@ -366,3 +366,89 @@ class TestFolderContentAPI:
         assert "Level1" in names
         assert "Level2" in names
         assert "Level3" in names
+
+
+class TestFolderTreeItemCounts:
+    """Subtree item counts in GET /api/folders (single-pass aggregation).
+
+    Regression guard for the rewrite of FolderRepository.list_with_metadata:
+    counts must stay subtree sums, exclude note covers, and resolve for
+    shared folders the same way as for owned ones.
+    """
+
+    @staticmethod
+    def _insert_item(db_connection, item_id: str, folder_id: str, user_id: int) -> None:
+        db_connection.execute(
+            "INSERT INTO items (id, type, folder_id, user_id) VALUES (?, 'media', ?, ?)",
+            (item_id, folder_id, user_id),
+        )
+        db_connection.execute(
+            "INSERT INTO item_media (item_id, media_type) VALUES (?, 'image')",
+            (item_id,),
+        )
+        db_connection.commit()
+
+    def test_counts_are_subtree_sums_and_exclude_note_covers(
+        self,
+        authenticated_client: TestClient,
+        test_user: dict,
+        db_connection,
+    ):
+        from app.infrastructure.repositories import FolderRepository
+
+        repo = FolderRepository(db_connection)
+        root = repo.create("Counts Root", test_user["id"])
+        child = repo.create("Counts Child", test_user["id"], root)
+        grandchild = repo.create("Counts Grandchild", test_user["id"], child)
+
+        self._insert_item(db_connection, "count-item-1", root, test_user["id"])
+        self._insert_item(db_connection, "count-item-2", root, test_user["id"])
+        self._insert_item(db_connection, "count-item-3", child, test_user["id"])
+        self._insert_item(db_connection, "count-item-4", grandchild, test_user["id"])
+        # A note cover item never counts toward folder totals.
+        self._insert_item(db_connection, "count-item-5", grandchild, test_user["id"])
+        db_connection.execute(
+            "INSERT INTO item_texts (item_id, content_type, encoding, "
+            "char_count, line_count, cover_item_id) "
+            "VALUES ('count-note-1', 'text/markdown', 'utf-8', 1, 1, 'count-item-5')",
+        )
+        db_connection.commit()
+
+        response = authenticated_client.get("/api/folders")
+        assert response.status_code == 200
+        by_id = {f["id"]: f for f in response.json()}
+
+        assert by_id[root]["item_count"] == 4   # 2 own + 1 child + 1 grandchild (cover excluded)
+        assert by_id[child]["item_count"] == 2  # 1 own + 1 grandchild
+        assert by_id[grandchild]["item_count"] == 1  # the cover item is excluded
+
+    def test_shared_folder_sees_subtree_counts(
+        self,
+        client: TestClient,
+        test_user: dict,
+        second_user: dict,
+        db_connection,
+    ):
+        from app.infrastructure.repositories import (
+            FolderRepository,
+            PermissionRepository,
+        )
+
+        repo = FolderRepository(db_connection)
+        perm_repo = PermissionRepository(db_connection)
+        # Owner shares a folder that has its own subfolder with items.
+        shared = repo.create("Shared Counts", second_user["id"])
+        inner = repo.create("Shared Inner", second_user["id"], shared)
+        self._insert_item(db_connection, "shared-item-1", shared, second_user["id"])
+        self._insert_item(db_connection, "shared-item-2", inner, second_user["id"])
+        perm_repo.grant(shared, test_user["id"], "viewer", second_user["id"])
+
+        json_login(client, test_user["username"], test_user["password"])
+        response = client.get("/api/folders")
+        assert response.status_code == 200
+        by_id = {f["id"]: f for f in response.json()}
+
+        # The subtree count includes the inner folder's item even though
+        # only the directly-shared folder is listed for the viewer.
+        assert by_id[shared]["item_count"] == 2
+        assert by_id[shared]["permission"] == "viewer"

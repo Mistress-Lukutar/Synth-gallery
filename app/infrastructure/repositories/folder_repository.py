@@ -528,6 +528,11 @@ class FolderRepository(Repository):
     def list_with_metadata(self, user_id: int) -> list[dict]:
         '''Get all folders accessible by user with metadata.
 
+        Subtree item counts are computed in ONE grouped pass over `items`
+        and aggregated up the folder tree in Python — the old correlated
+        recursive-CTE subquery re-walked every subtree once per folder,
+        which degraded linearly with library size.
+
         Args:
             user_id: User ID
 
@@ -536,22 +541,6 @@ class FolderRepository(Repository):
         '''
         query = '''
             SELECT f.*, u.display_name as owner_name,
-                   (
-                       SELECT COUNT(*) FROM items i
-                       WHERE i.folder_id IN (
-                           WITH RECURSIVE subfolder_tree AS (
-                               SELECT id FROM folders WHERE id = f.id
-                               UNION ALL
-                               SELECT child.id FROM folders child
-                               JOIN subfolder_tree ON child.parent_id = subfolder_tree.id
-                           )
-                           SELECT id FROM subfolder_tree
-                       )
-                       AND i.id NOT IN (
-                           SELECT cover_item_id FROM item_texts
-                           WHERE cover_item_id IS NOT NULL
-                       )
-                   ) as item_count,
                    CASE
                        WHEN f.user_id = ? THEN 'owner'
                        ELSE (SELECT permission FROM folder_permissions WHERE folder_id = f.id AND user_id = ?)
@@ -571,4 +560,75 @@ class FolderRepository(Repository):
 
         params = (user_id, user_id, user_id, user_id, user_id)
         cursor = self._execute(query, params)
-        return [dict(row) for row in cursor.fetchall()]
+        rows = [dict(row) for row in cursor.fetchall()]
+
+        # Items used as note covers never count toward folder totals
+        # (parity with the old NOT IN subquery).
+        counts = {
+            row['folder_id']: row['count']
+            for row in self._execute(
+                '''
+                SELECT i.folder_id, COUNT(*) as count
+                FROM items i
+                WHERE i.id NOT IN (
+                    SELECT cover_item_id FROM item_texts
+                    WHERE cover_item_id IS NOT NULL
+                )
+                GROUP BY i.folder_id
+                '''
+            ).fetchall()
+        }
+
+        # Aggregate up the FULL folder tree (shared subtrees included),
+        # mirroring the old recursive CTE.
+        edges = [
+            (row['id'], row['parent_id'])
+            for row in self._execute('SELECT id, parent_id FROM folders').fetchall()
+        ]
+        subtree_counts = self._aggregate_subtree_counts(edges, counts)
+        for row in rows:
+            row['item_count'] = subtree_counts.get(row['id'], 0)
+        return rows
+
+    @staticmethod
+    def _aggregate_subtree_counts(
+        edges: list[tuple[str, Optional[str]]],
+        counts: dict[str, int],
+    ) -> dict[str, int]:
+        '''Sum per-folder counts up the tree: each folder ends with its own
+        count plus every descendant's.
+
+        Args:
+            edges: (folder_id, parent_id) pairs of the FULL folder table
+            counts: per-folder direct item counts (missing = 0)
+
+        Returns:
+            Map of folder_id -> subtree item count
+        '''
+        parent_of = {fid: pid for fid, pid in edges if pid}
+        known = {fid for fid, _ in edges}
+        subtree = {fid: counts.get(fid, 0) for fid in known}
+
+        # Depth per node (memoized walk to the root), then accumulate
+        # deepest-first so every child is folded in before its parent.
+        depth_of: dict[str, int] = {}
+
+        def depth(folder_id: str) -> int:
+            cached = depth_of.get(folder_id)
+            if cached is not None:
+                return cached
+            chain: list[str] = []
+            node: Optional[str] = folder_id
+            while node is not None and node not in depth_of:
+                chain.append(node)
+                node = parent_of.get(node)
+            base = depth_of.get(node, 0) if node is not None else 0
+            for offset, node in enumerate(reversed(chain)):
+                depth_of[node] = base + offset + 1
+            return depth_of[folder_id]
+
+        for folder_id in sorted(known, key=lambda fid: -depth(fid)):
+            parent = parent_of.get(folder_id)
+            if parent in subtree:
+                subtree[parent] += subtree[folder_id]
+        return subtree
