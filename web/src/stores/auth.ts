@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { authMe, jsonLogin, jsonLogout, type AuthMeResponse } from '../api/endpoints/auth'
+import { clearFolderCache } from '../lib/folderCache'
 
 /**
  * Session state: who is logged in and whether the server has the DEK.
@@ -45,6 +46,8 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       await jsonLogout()
     } finally {
+      // The sidebar tree cache must not survive the session it belonged to.
+      if (user.value) clearFolderCache(localStorage, user.value.id)
       user.value = null
     }
   }

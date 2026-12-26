@@ -29,8 +29,18 @@ lives in `docs/vue3-architecture.md`.
   (layout/ gallery/ tags/ settings/ ai-chat/ common/), `views/` (Gallery,
   Login, ResetPassword, Settings, Admin{Users,Backups,Maintenance}),
   `lib/` (markdown SynthMD successor, tagLinks, noteHelpers, agentIcons,
-  searchQuery, webauthn, backStack, swipe), `composables/` (useMasonry,
-  useGalleryNav, useBackStack, useSwipe, useNarrowViewport).
+  searchQuery, webauthn, backStack, swipe, folderCache), `composables/`
+  (useMasonry, useGalleryNav, useBackStack, useSwipe, useNarrowViewport).
+- **Folder tree cache** (`lib/folderCache.ts` + `stores/folders.ts`):
+  the sidebar tree is stale-while-revalidate — every successful
+  `/api/folders` + collapsed-state fetch is mirrored into a per-user
+  localStorage key, so a hard reload renders the tree immediately while
+  `load()` revalidates from the server; `auth.logout()` clears the entry.
+  Server-side, `FolderRepository.list_with_metadata` computes subtree
+  `item_count` in ONE grouped pass over `items` aggregated up the tree in
+  Python (`_aggregate_subtree_counts`) — the old per-folder correlated
+  recursive CTE re-walked every subtree and degraded with library size.
+  Note covers (`item_texts.cover_item_id`) stay excluded from counts.
 - **Serving**: Vite builds to `app/static/dist`; `app/main.py` `spa_fallback`
   catch-all serves `index.html` for client-side routes (API-prefix 404 guard,
   absolute asset rewrite, injects `window.__SYNTH_BASE_URL__`,

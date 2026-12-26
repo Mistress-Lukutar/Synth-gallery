@@ -5,7 +5,9 @@ import {
   listFolders,
   toggleFolderCollapse,
 } from '../api/endpoints/folders'
+import { readFolderCache, writeFolderCache } from '../lib/folderCache'
 import type { Folder } from '../api/types'
+import { useAuthStore } from './auth'
 
 export interface FolderTreeNode extends Folder {
   children: FolderTreeNode[]
@@ -37,10 +39,17 @@ function buildTree(flat: Folder[]): FolderTreeNode[] {
  * Mirrors the legacy sidebar.js (server-side collapse prefs, no local cache).
  */
 export const useFoldersStore = defineStore('folders', () => {
-  const folders = ref<Folder[]>([])
-  const collapsed = ref<Set<string>>(new Set())
+  // Stale-while-revalidate: the last successful fetch renders the tree
+  // immediately on a hard reload; load() below refreshes it from the server.
+  // The store is first instantiated inside GalleryView (post-auth-restore),
+  // so the signed-in user is already known here.
+  const auth = useAuthStore()
+  const cached = auth.user ? readFolderCache(localStorage, auth.user.id) : null
+
+  const folders = ref<Folder[]>(cached?.folders ?? [])
+  const collapsed = ref<Set<string>>(new Set(cached?.collapsed ?? []))
   const activeFolderId = ref<string | null>(null)
-  const loaded = ref(false)
+  const loaded = ref(cached !== null)
 
   const tree = computed<FolderTreeNode[]>(() => buildTree(folders.value))
 
@@ -49,6 +58,9 @@ export const useFoldersStore = defineStore('folders', () => {
     folders.value = list
     collapsed.value = new Set(collapsedState.collapsed_folders ?? [])
     loaded.value = true
+    if (auth.user) {
+      writeFolderCache(localStorage, auth.user.id, list, collapsedState.collapsed_folders ?? [])
+    }
   }
 
   async function toggleCollapse(folderId: string): Promise<void> {
