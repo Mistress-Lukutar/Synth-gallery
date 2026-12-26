@@ -28,6 +28,15 @@ body {
     background: var(--bg);
     color: var(--text);
     min-height: 100vh;
+    scrollbar-gutter: stable;
+}
+
+/* Overlay scroll lock: while a full-screen overlay (lightbox, any modal, the
+   mobile drawer) is open, the document must not scroll behind it. */
+body:has(.lightbox),
+body:has(.modal),
+body:has(.sidebar-overlay.visible) {
+    overflow: hidden;
 }
 
 /* Custom scrollbars */
@@ -4583,59 +4592,6 @@ main {
     padding: 8px 10px;
     border-bottom: 1px solid var(--border-color, #333);
     margin-bottom: 8px;
-}
-
-.search-result {
-    padding: 10px 12px;
-    border-radius: 6px;
-    cursor: pointer;
-    transition: background 0.2s;
-    margin-bottom: 4px;
-}
-
-.search-result:hover {
-    background: var(--hover-bg, #252525);
-}
-
-.search-result.selected {
-    background: var(--hover-bg, #252525);
-    outline: 2px solid var(--accent, #3b82f6);
-    outline-offset: -2px;
-}
-
-.search-result-main {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 2px;
-}
-
-.search-result-name {
-    font-weight: 500;
-    font-size: 14px;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.search-result-name::before {
-    content: '';
-    display: inline-block;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--tag-color, #6b7280);
-    flex-shrink: 0;
-}
-
-.search-result-count {
-    font-size: 12px;
-    opacity: 0.6;
-}
-
-.search-result-path {
-    font-size: 11px;
-    opacity: 0.5;
 }
 
 .search-empty {

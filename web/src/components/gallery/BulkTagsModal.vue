@@ -194,18 +194,16 @@ async function confirmInput(): Promise<void> {
       <div id="bulk-tag-results" class="tag-tree-container">
         <template v-if="matches.length">
           <div class="search-results-header">{{ matches.length }} result{{ matches.length === 1 ? '' : 's' }}</div>
-          <div
-            v-for="(tag, index) in matches"
+          <TagChip
+            v-for="tag in matches"
             :key="tag.id"
-            class="search-result"
-            :data-index="index"
+            design="option"
+            :name="tag.name"
+            :color="tagColor(tag)"
+            :count="tag.count || 0"
+            clickable
             @click="addTag(tag)"
-          >
-            <div class="search-result-main">
-              <span class="search-result-name" :style="{ '--tag-color': tagColor(tag) }">{{ tag.name }}</span>
-              <span class="search-result-count">{{ tag.count || 0 }}</span>
-            </div>
-          </div>
+          />
         </template>
       </div>
       <div class="modal-actions">

@@ -191,15 +191,18 @@ const emit = defineEmits<{ click: []; remove: [] }>()
   font-weight: 500;
 }
 
-/* Dropdown suggestion row. */
+/* Dropdown suggestion row: count on the left, tag name to its right, both in
+   the category colour (as the chips); no leading dot. */
 .tag-chip-option {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   width: 100%;
   text-align: left;
   padding: 0.6rem 1rem;
   border-left: 3px solid transparent;
   background: transparent;
-  color: inherit;
+  color: var(--tag-color, #6b7280);
   font: inherit;
   border-top: none;
   border-right: none;
@@ -212,9 +215,11 @@ const emit = defineEmits<{ click: []; remove: [] }>()
 }
 
 .tag-chip-option .tag-chip-dot {
-  width: 8px;
-  height: 8px;
-  margin-right: 0.5rem;
+  display: none;
+}
+
+.tag-chip-option .tag-chip-count {
+  order: -1;
 }
 
 .clickable {
