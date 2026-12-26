@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import AiChatPanel from './components/ai-chat/AiChatPanel.vue'
 import ToastStack from './components/common/ToastStack.vue'
 import { installBackStack } from './lib/backStack'
@@ -10,9 +11,17 @@ import { useUiStore } from './stores/ui'
 // splash so a hard reload never flashes the wrong view.
 const auth = useAuthStore()
 const ui = useUiStore()
+const router = useRouter()
 
-// Global Escape + mobile back-button handling for modals/lightbox.
-onMounted(() => installBackStack())
+// Global Escape + mobile back-button handling for modals/lightbox. Installed
+// once the first navigation has committed: the back guard is parked above
+// the router's own history entry and must not replace its state.
+onMounted(() => {
+  void router.isReady().then(
+    () => installBackStack(router),
+    () => installBackStack(router),
+  )
+})
 </script>
 
 <template>

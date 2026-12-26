@@ -2,8 +2,13 @@
 /**
  * Recursive sidebar folder tree (legacy folder-tree-utils.js rendering) with
  * pointer-based drag & drop: drag a folder onto another to re-parent it, or
- * onto a row edge to reorder among its siblings. A drag only activates after
- * DRAG_THRESHOLD px of movement — a click with jitter still opens the folder.
+ * onto a row edge to reorder among its siblings.
+ *
+ * Mouse: the drag activates after DRAG_THRESHOLD px of movement. Touch: a
+ * finger is also how the tree scrolls, so the drag arms only after a hold
+ * (TOUCH_DRAG_HOLD_MS) — a scroll or a tap never moves a folder — and a
+ * cancelled pointer stream (the browser took the gesture) drops the drag.
+ * A drag only counts when the pointer left its own row.
  */
 import { ref } from 'vue'
 import { moveFolder } from '../../api/endpoints/folders'
@@ -17,6 +22,7 @@ const emit = defineEmits<{ navigate: [folderId: string] }>()
 const folders = useFoldersStore()
 
 const DRAG_THRESHOLD = 8
+const TOUCH_DRAG_HOLD_MS = 400
 
 type DropZone = 'into' | 'before' | 'after'
 interface DragState {
@@ -24,9 +30,16 @@ interface DragState {
   targetId: string | null
   zone: DropZone | 'root' | 'none'
 }
+interface PressInfo {
+  id: string
+  x: number
+  y: number
+  touch: boolean
+}
 
 const drag = ref<DragState | null>(null)
-let pressInfo: { id: string; x: number; y: number } | null = null
+let pressInfo: PressInfo | null = null
+let holdTimer: ReturnType<typeof setTimeout> | undefined
 let suppressClick = false
 
 function siblingsOf(targetId: string | null) {
@@ -64,14 +77,34 @@ function zoneOf(rect: DOMRect, offsetY: number): DropZone {
   return 'into'
 }
 
+/** While a touch drag is armed, the page must not scroll under the finger. */
+function preventScroll(event: TouchEvent): void {
+  if (drag.value) event.preventDefault()
+}
+
+function onContextMenu(event: MouseEvent): void {
+  // The long-press that arms a touch drag would open the selection menu.
+  if (drag.value || pressInfo?.touch) event.preventDefault()
+}
+
 function onPointerDown(node: FolderTreeNode, event: PointerEvent): void {
   if (event.button !== 0) return
   // Stop the browser starting a text selection under the pointer; the row is
   // a drag handle, not selectable text.
   event.preventDefault()
-  pressInfo = { id: node.id, x: event.clientX, y: event.clientY }
+  // A second pointer cancels whatever the first one was doing.
+  stopTracking()
+  drag.value = null
+  const touch = event.pointerType === 'touch'
+  pressInfo = { id: node.id, x: event.clientX, y: event.clientY, touch }
+  if (touch) {
+    holdTimer = setTimeout(() => {
+      if (pressInfo?.touch) beginDrag(pressInfo)
+    }, TOUCH_DRAG_HOLD_MS)
+  }
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('pointercancel', onPointerCancel)
 }
 
 function onPointerMove(event: PointerEvent): void {
@@ -79,11 +112,22 @@ function onPointerMove(event: PointerEvent): void {
   const dx = event.clientX - pressInfo.x
   const dy = event.clientY - pressInfo.y
   if (dx * dx + dy * dy < DRAG_THRESHOLD * DRAG_THRESHOLD) return
-  // Threshold passed: this gesture is a drag, not a click.
+  if (pressInfo.touch) {
+    // Moved before the hold: a scroll or a tap, never a drag.
+    stopTracking()
+    return
+  }
+  beginDrag(pressInfo)
+}
+
+function beginDrag(press: PressInfo): void {
+  clearTimeout(holdTimer)
+  // This gesture is a drag, not a click: the row's click must not navigate.
   suppressClick = true
-  drag.value = { id: pressInfo.id, targetId: null, zone: 'root' }
+  drag.value = { id: press.id, targetId: null, zone: 'none' }
   window.addEventListener('pointermove', trackDropTarget)
   window.addEventListener('pointerup', finishDrag)
+  window.addEventListener('pointercancel', onPointerCancel)
   window.removeEventListener('pointermove', onPointerMove)
   window.removeEventListener('pointerup', onPointerUp)
 }
@@ -92,7 +136,8 @@ function trackDropTarget(event: PointerEvent): void {
   const el = document.elementFromPoint(event.clientX, event.clientY)
   const row = el?.closest?.('[data-folder-id]') as HTMLElement | null
   const sidebar = el?.closest?.('.sidebar') ?? null
-  if (row && row.getAttribute('data-folder-id') !== drag.value?.id) {
+  const source = row && row.getAttribute('data-folder-id') === drag.value?.id
+  if (row && !source) {
     const rect = row.getBoundingClientRect()
     drag.value = {
       id: drag.value!.id,
@@ -102,7 +147,11 @@ function trackDropTarget(event: PointerEvent): void {
     return
   }
   // Outside any row: the sidebar shell means root level; anything else
-  // cancels the drop.
+  // cancels the drop. Still on its own row: nothing to do yet.
+  if (source) {
+    drag.value = { id: drag.value!.id, targetId: null, zone: 'none' }
+    return
+  }
   if (sidebar) {
     drag.value = { id: drag.value!.id, targetId: null, zone: 'root' }
     return
@@ -113,6 +162,7 @@ function trackDropTarget(event: PointerEvent): void {
 async function finishDrag(): Promise<void> {
   window.removeEventListener('pointermove', trackDropTarget)
   window.removeEventListener('pointerup', finishDrag)
+  window.removeEventListener('pointercancel', onPointerCancel)
   const state = drag.value
   drag.value = null
   stopTracking()
@@ -143,11 +193,22 @@ async function finishDrag(): Promise<void> {
 }
 
 function stopTracking(): void {
+  clearTimeout(holdTimer)
   pressInfo = null
   window.removeEventListener('pointermove', onPointerMove)
   window.removeEventListener('pointerup', onPointerUp)
+  window.removeEventListener('pointercancel', onPointerCancel)
   window.removeEventListener('pointermove', trackDropTarget)
   window.removeEventListener('pointerup', finishDrag)
+}
+
+/** The browser took the gesture (scroll, system interrupt): drop the drag. */
+function onPointerCancel(): void {
+  stopTracking()
+  drag.value = null
+  setTimeout(() => {
+    suppressClick = false
+  }, 0)
 }
 
 function onPointerUp(): void {
@@ -193,6 +254,8 @@ function rowClasses(node: FolderTreeNode) {
         :class="rowClasses(node)"
         :data-folder-id="node.id"
         @pointerdown="onPointerDown(node, $event)"
+        @touchmove="preventScroll"
+        @contextmenu="onContextMenu"
         @click="onRowClick(node)"
       >
         <svg class="folder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -215,6 +278,8 @@ function rowClasses(node: FolderTreeNode) {
 .folder-item {
   user-select: none;
   -webkit-user-select: none;
+  /* No iOS selection callout on the long-press that arms a touch drag. */
+  -webkit-touch-callout: none;
 }
 
 .folder-item.dragging {

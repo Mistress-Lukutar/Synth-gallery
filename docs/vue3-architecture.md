@@ -114,14 +114,24 @@ A `restoring` splash ref (reference pattern) prevents a login flash while
 
 ### 4.4 Composables & lib (reused behavior objects)
 
-- `useOverlayStack` — LIFO modal/panel close stack + history trap + Escape
-  handling (replaces `BackButtonManager`; used by lightbox, modals, AI panel).
+- `lib/backStack.ts` + `composables/useBackStack.ts` — LIFO overlay stack over
+  the browser history: Escape and the mobile back button close the topmost
+  modal/panel/lightbox/drawer (replaces `BackButtonManager`; used by the
+  lightbox, its details panel, the album editor, the modals, the sidebar
+  drawer and the AI panel + chat-list drawer). Cooperates with Vue Router
+  instead of fighting it: the marker is merged over the router's
+  `history.state`, `listenForPopstate()` is attached before `createRouter()`,
+  router-pushed entries are tagged in `afterEach`, and the back guard bounces
+  off the app's first entry. Contract in `tests/back-stack.test.ts`; the
+  full write-up is in AGENTS.md ("Back stack").
 - `useSseChat` — chat streaming composable on top of `sse.ts` (port of
   `streamChat` + resume-polling idea from the reference).
 - `useMasonry` — column distribution (MIN_COLUMN_WIDTH 280), shortest-column
   placement, resize debounce (port of gallery-masonry.js).
 - `useHotkeys` — port of hotkeys.js (`Shift+D` lightbox download, etc.).
-- `useSwipe` — mobile edge-swipe gestures (sidebar, chat list, lightbox).
+- `useSwipe` + `lib/swipe.ts` — touch gestures (sidebar drawer, chat list,
+  lightbox): passive touch listeners, the gesture classified on lift by the
+  pure `classifySwipe` (`tests/swipe.test.ts`).
 - `lib/markdown.ts` — SynthMD successor: normalize → marked → DOMPurify →
   KaTeX placeholders → hljs/copy buttons; `lib/tagLinks.ts` (`[[tag]]`);
   `lib/tagGrammar.ts` (name regex shared with backend rules);

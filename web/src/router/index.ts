@@ -1,9 +1,15 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { listenForPopstate } from '../lib/backStack'
 import { useAuthStore } from '../stores/auth'
 
 // The backend injects window.__SYNTH_BASE_URL__ (e.g. "/synth/") when running
 // under a subpath; dev uses the document root.
 const routerBase = window.__SYNTH_BASE_URL__ ?? '/'
+
+// The back stack must see popstate before the router does (its guard bounce
+// hides the first-entry excursion from the router), so its listener goes up
+// before createRouter() registers the router's own.
+listenForPopstate()
 
 const router = createRouter({
   history: createWebHistory(routerBase),

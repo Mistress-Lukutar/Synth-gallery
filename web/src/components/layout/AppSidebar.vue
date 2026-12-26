@@ -3,9 +3,16 @@
  * Gallery sidebar: logo, AI Chat toggle, folder tree
  * (My Folders + Shared with me), More flyout (extra features, Tags for
  * now), user block. Mirrors base.html markup.
+ *
+ * Below 900px it is an overlay drawer: the back button and Escape close it
+ * (back stack), a swipe to the left dismisses it, and any navigation folds
+ * it away.
  */
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useBackStack } from '../../composables/useBackStack'
+import { useSwipe } from '../../composables/useSwipe'
+import { isNarrowViewport } from '../../lib/swipe'
 import { useAuthStore } from '../../stores/auth'
 import { useFoldersStore } from '../../stores/folders'
 import { useUiStore } from '../../stores/ui'
@@ -24,9 +31,38 @@ const folders = useFoldersStore()
 const ui = useUiStore()
 const route = useRoute()
 
-// More flyout: opens on hover (CSS); the panel is fixed-positioned right
-// of the button (the sidebar clips absolutely-positioned children), so its
-// anchor is measured when the pointer enters the block.
+// Mobile drawer on the back stack: Escape / the back button close it. The
+// legacy drawer was not registered, so the back button navigated the folder
+// history behind it instead.
+useBackStack(computed(() => ui.sidebarOpen), 'sidebar', () => ui.closeSidebar())
+
+const asideRef = ref<HTMLElement | null>(null)
+// Swipe left on the drawer dismisses it (legacy setupOverlaySwipe covered
+// the overlay only; the drawer itself joins here).
+useSwipe(asideRef, {
+  start: () => isNarrowViewport() && ui.sidebarOpen,
+  onSwipe: (direction) => {
+    if (direction === 'left') ui.closeSidebar()
+  },
+})
+
+// More flyout state: opens on hover (CSS) for pointers and on tap for touch
+// devices, which have no hover.
+const moreOpen = ref(false)
+
+// Any navigation (folder, tags, settings) folds the drawer and the More
+// flyout away; a drawer left open in the store would reappear on return.
+watch(
+  () => route.fullPath,
+  () => {
+    ui.closeSidebar()
+    moreOpen.value = false
+  },
+)
+
+// The panel is fixed-positioned right of the button (the sidebar clips
+// absolutely-positioned children), so its anchor is measured when the
+// pointer enters the block or the button is tapped.
 const moreBtn = ref<HTMLElement | null>(null)
 const panelStyle = ref<Record<string, string>>({})
 
@@ -39,6 +75,20 @@ function placePanel(): void {
   }
 }
 
+function toggleMore(): void {
+  placePanel()
+  moreOpen.value = !moreOpen.value
+}
+
+function onDocumentClick(event: MouseEvent): void {
+  if (!moreOpen.value) return
+  if ((event.target as HTMLElement | null)?.closest('.sidebar-more')) return
+  moreOpen.value = false
+}
+
+onMounted(() => document.addEventListener('click', onDocumentClick))
+onBeforeUnmount(() => document.removeEventListener('click', onDocumentClick))
+
 const ownFolders = computed(() =>
   folders.tree.filter((f) => (f.permission ?? 'owner') === 'owner'),
 )
@@ -48,7 +98,7 @@ const sharedFolders = computed(() =>
 </script>
 
 <template>
-  <aside class="sidebar" :class="{ open: ui.sidebarOpen }">
+  <aside ref="asideRef" class="sidebar" :class="{ open: ui.sidebarOpen }">
     <div class="sidebar-logo">
       <a href="#" class="logo" @click.prevent="emit('go-default')">
         <img :src="faviconUrl" alt="" class="logo-icon" />Synth
@@ -91,14 +141,16 @@ const sharedFolders = computed(() =>
       </div>
     </div>
 
-    <!-- More flyout: hover opens a panel right of the button with
+    <!-- More flyout: hover (pointer) or tap (touch) opens a panel with
          additional features; Tags lives here for now -->
-    <div class="sidebar-more" @mouseenter="placePanel">
+    <div class="sidebar-more" :class="{ open: moreOpen }" @mouseenter="placePanel">
       <button
         ref="moreBtn"
         class="sidebar-ai-btn sidebar-more-btn"
         type="button"
         title="More"
+        :aria-expanded="moreOpen"
+        @click="toggleMore"
       >
         <svg viewBox="0 0 24 24" width="18" height="18">
           <circle cx="5" cy="12" r="1.6" fill="currentColor" />
@@ -126,6 +178,7 @@ const sharedFolders = computed(() =>
           :class="{ active: route.query.view === 'tags' }"
           :to="{ path: '/', query: { view: 'tags' } }"
           title="Tags"
+          @click="ui.closeSidebar()"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
             <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.83z" />

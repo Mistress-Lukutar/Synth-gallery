@@ -5,9 +5,10 @@
  * note reader mode and the album context (bars, edit-album panel, empty
  * album placeholder).
  */
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { apiUrl } from '../../api/client'
 import type { ItemCardItem } from '../../api/types'
+import { useSwipe } from '../../composables/useSwipe'
 import { register, unregister } from '../../lib/backStack'
 import { useLightboxStore } from '../../stores/lightbox'
 import AlbumEditorPanel from './AlbumEditorPanel.vue'
@@ -35,6 +36,9 @@ const fullLoaded = ref(false)
 const previewLoaded = ref(false)
 const noteReader = ref<InstanceType<typeof NoteReader> | null>(null)
 let dragState: { x: number; y: number } | null = null
+
+/** Legacy `.panel-open`: the media area gives way to the open side panel. */
+const panelOpen = computed(() => lightbox.detailsOpen || lightbox.albumEditorOpen)
 
 watch(
   () => lightbox.current,
@@ -79,17 +83,85 @@ function onKeydown(event: KeyboardEvent): void {
 onMounted(() => window.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
+// --- Touch navigation (legacy setupTouchNavigation) -------------------------
+// On phones the arrow buttons are hidden by the stylesheet, so swipes are
+// the only way between items: horizontal steps, a vertical swipe closes.
+// Notes keep native scrolling; a zoomed image keeps its one-finger pan.
+const contentRef = ref<HTMLElement | null>(null)
+/**
+ * Travel direction of the media while a swipe steps to the neighbour item:
+ * the stylesheet's slide classes are named after the movement, so going to
+ * the next item slides the old media out to the left and the new one in
+ * from the right, both `left`.
+ */
+const slideDir = ref<'left' | 'right' | null>(null)
+const slidePhase = ref<'out' | 'in' | null>(null)
+/** Vertical swipe in progress: the media slides out, then the lightbox closes. */
+const closing = ref<'up' | 'down' | null>(null)
+let slideTimer: ReturnType<typeof setTimeout> | undefined
+
+const SLIDE_OUT_MS = 160
+const SLIDE_IN_MS = 250
+const SLIDE_CLOSE_MS = 200
+
+function stepWithSlide(delta: number): void {
+  if (slideDir.value || closing.value) return
+  slideDir.value = delta > 0 ? 'left' : 'right'
+  slidePhase.value = 'out'
+  clearTimeout(slideTimer)
+  slideTimer = setTimeout(() => {
+    // Same DOM node for the next item: drop the outgoing class before it
+    // swaps, then let the new media travel in from the opposite side.
+    lightbox.step(delta)
+    slidePhase.value = 'in'
+    slideTimer = setTimeout(() => {
+      slideDir.value = null
+      slidePhase.value = null
+    }, SLIDE_IN_MS)
+  }, SLIDE_OUT_MS)
+}
+
+function closeWithSlide(direction: 'up' | 'down'): void {
+  if (closing.value || slideDir.value) return
+  closing.value = direction
+  clearTimeout(slideTimer)
+  slideTimer = setTimeout(() => {
+    closing.value = null
+    closeLightbox()
+  }, SLIDE_CLOSE_MS)
+}
+
+function resetSlides(): void {
+  clearTimeout(slideTimer)
+  slideDir.value = null
+  slidePhase.value = null
+  closing.value = null
+}
+
+useSwipe(contentRef, {
+  start: () => !lightbox.isNote && lightbox.zoom.scale <= 1 && !slideDir.value && !closing.value,
+  onSwipe: (direction) => {
+    if (direction === 'left') stepWithSlide(1)
+    else if (direction === 'right') stepWithSlide(-1)
+    else closeWithSlide(direction)
+  },
+})
+
 // Back stack: Escape / mobile back close the lightbox when nothing else is
 // on top of it (legacy BackButtonManager 'lightbox' registration).
 watch(
   () => lightbox.open,
   (isOpen) => {
     if (isOpen) register('lightbox', closeLightbox)
-    else unregister('lightbox')
+    else {
+      unregister('lightbox')
+      resetSlides()
+    }
   },
   { immediate: true },
 )
 onBeforeUnmount(() => {
+  resetSlides()
   if (lightbox.open) unregister('lightbox')
 })
 
@@ -159,7 +231,7 @@ const mediaStyle = () => ({
     v-if="lightbox.open && (item || lightbox.emptyAlbum)"
     id="lightbox"
     class="lightbox"
-    :class="{ 'note-mode': lightbox.isNote, 'panel-open': lightbox.albumEditorOpen }"
+    :class="{ 'note-mode': lightbox.isNote, 'panel-open': panelOpen }"
   >
     <div class="lightbox-overlay" @click="closeLightbox"></div>
 
@@ -247,11 +319,13 @@ const mediaStyle = () => ({
 
     <div class="lightbox-main">
       <div
+        ref="contentRef"
         class="lightbox-content"
         @wheel="onWheel"
         @pointerdown="onPointerDown"
         @pointermove="onPointerMove"
         @pointerup="onPointerUp"
+        @pointercancel="onPointerUp"
         @dblclick="lightbox.toggleZoom()"
       >
         <div v-if="lightbox.emptyAlbum" class="lightbox-media">
@@ -289,7 +363,15 @@ const mediaStyle = () => ({
           v-else-if="item"
           class="lightbox-media"
           id="lightbox-media"
-          :class="{ zoomed: lightbox.zoom.scale > 1 }"
+          :class="{
+            zoomed: lightbox.zoom.scale > 1,
+            'slide-out-left': slideDir === 'left' && slidePhase === 'out',
+            'slide-out-right': slideDir === 'right' && slidePhase === 'out',
+            'slide-in-left': slideDir === 'left' && slidePhase === 'in',
+            'slide-in-right': slideDir === 'right' && slidePhase === 'in',
+            'slide-out-up': closing === 'up',
+            'slide-out-down': closing === 'down',
+          }"
           :style="mediaStyle()"
         >
           <!-- Legacy progressive load: spinner until the cached thumbnail is

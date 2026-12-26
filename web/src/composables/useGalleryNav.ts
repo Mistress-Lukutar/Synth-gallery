@@ -27,13 +27,17 @@ export function useGalleryNav(deps: GalleryNavDeps = {}) {
     gallery.clearSelection()
     gallery.clearSearch()
     gallery.searchQuery = ''
+    // Fold the mobile drawer before anything awaits: the drawer's history
+    // entry is popped before the navigation below commits (backStack
+    // unregister → whenSettled), and the target folder loads into view
+    // instead of behind a drawer waiting for the fetch.
+    ui.closeSidebar()
     await gallery.loadContent(folderId)
     folders.setActive(folderId)
     const query = { folder_id: String(folderId) }
     if (mode === 'push') await router.push({ path: '/', query })
     else await router.replace({ path: '/', query })
     void folders.load() // refresh counts/permissions
-    ui.closeSidebar()
   }
 
   async function goDefault(): Promise<void> {

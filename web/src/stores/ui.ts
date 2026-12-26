@@ -34,6 +34,10 @@ export const useUiStore = defineStore('ui', () => {
     aiPanelOpen.value = !aiPanelOpen.value
   }
 
+  function closeAiPanel(): void {
+    aiPanelOpen.value = false
+  }
+
   function showToast(message: string, isError = false): void {
     const id = nextToastId++
     toasts.value.push({ id, message, isError })
@@ -52,6 +56,7 @@ export const useUiStore = defineStore('ui', () => {
     closeSidebar,
     toggleSidebar,
     toggleAiPanel,
+    closeAiPanel,
     showToast,
     dismissToast,
   }

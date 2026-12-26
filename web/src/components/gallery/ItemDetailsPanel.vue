@@ -15,6 +15,7 @@ import {
   removeItemTag,
 } from '../../api/endpoints/tags'
 import type { Tag } from '../../api/types'
+import { useBackStack } from '../../composables/useBackStack'
 import { useLightboxStore } from '../../stores/lightbox'
 
 /** Rich item record from GET /api/items/{id}/metadata. */
@@ -36,6 +37,17 @@ interface MetadataRecord {
 }
 
 const lightbox = useLightboxStore()
+
+// Back stack: Escape / the mobile back button close the panel on top of the
+// lightbox first (legacy BackButtonManager 'item-details' registration);
+// without it a back press took the whole lightbox down.
+useBackStack(
+  computed(() => lightbox.detailsOpen),
+  'item-details',
+  () => {
+    lightbox.detailsOpen = false
+  },
+)
 
 const item = ref<MetadataRecord | null>(null)
 const tags = ref<Tag[]>([])

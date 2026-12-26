@@ -7581,3 +7581,64 @@ body.ai-chat-open.ai-chat-list-open .ai-chat-list {
     background: none;
     cursor: pointer;
 }
+
+/* ===== Mobile navigation (Vue SPA) ===== */
+
+/* "More" flyout: touch devices have no hover, so the button toggles it as
+   well (AppSidebar `moreOpen`); a click outside folds it away. */
+.sidebar-more.open .sidebar-more-panel {
+    display: block;
+}
+
+@media (max-width: 900px) {
+    /* The fixed flyout would open past the right edge of a phone screen
+       (260px sidebar + 160px panel): expand it in place instead. */
+    .sidebar-more-panel {
+        position: static;
+        min-width: 0;
+        border: none;
+        box-shadow: none;
+        padding: 0 0.5rem 0.25rem;
+    }
+
+    /* The header shows the open folder's name; keep a long one on one line
+       beside the hamburger instead of pushing the layout wide. */
+    .folder-title {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    .folder-title h2 {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* The content area fills the screen, so the swipe that opens the drawer
+       works on an empty folder too (legacy #gallery min-height). */
+    .main-content {
+        min-height: 100vh;
+        min-height: 100dvh;
+    }
+
+    /* The drawer owns the left-edge swipe; Chrome's swipe-to-navigate
+       history gesture would otherwise take it. */
+    html {
+        overscroll-behavior-x: none;
+    }
+}
+
+/* Lightbox touch navigation: the swipe gestures own the touch stream — no
+   page scroll or rubber-banding behind the media, no pointercancel before
+   the finger lifts. Notes keep their native scrolling. */
+.lightbox:not(.note-mode) .lightbox-content {
+    touch-action: none;
+}
+
+/* A container scrolled to its end must not drag the page behind it along. */
+.modal-content,
+.note-reader-body,
+.item-details-panel,
+.album-editor-panel {
+    overscroll-behavior: contain;
+}

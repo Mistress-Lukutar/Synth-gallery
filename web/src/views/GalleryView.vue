@@ -12,7 +12,9 @@ import { getItemRecord } from '../api/endpoints/items'
 import { searchItems, searchTags, type SearchResultCard } from '../api/endpoints/search'
 import type { GalleryCard, Tag } from '../api/types'
 import { sortCardsByDate } from '../composables/useMasonry'
+import { useSwipe } from '../composables/useSwipe'
 import { applySuggestionToInput, parseSearchQuery } from '../lib/searchQuery'
+import { isNarrowViewport, outsideRightZone } from '../lib/swipe'
 import { useGalleryNav } from '../composables/useGalleryNav'
 import AlbumModal from '../components/gallery/AlbumModal.vue'
 import DownloadModal from '../components/gallery/DownloadModal.vue'
@@ -51,9 +53,37 @@ watch(
   },
   { immediate: true },
 )
-const headerTitle = computed(() =>
-  gallery.isSearchActive ? `Search: "${gallery.searchQuery.trim()}"` : 'Gallery',
-)
+// Legacy renderFolderContent put the folder name into the header <h2>. On a
+// phone the tree with its active highlight is hidden, so the title is the
+// only sign of which folder is open.
+const headerTitle = computed(() => {
+  if (gallery.isSearchActive) return `Search: "${gallery.searchQuery.trim()}"`
+  if (tagsViewRequested.value) return 'Tags'
+  return folder.value?.name ?? 'Gallery'
+})
+
+// --- Mobile drawer gestures (legacy setupGallerySwipe / setupOverlaySwipe) ---
+const mainRef = ref<HTMLElement | null>(null)
+const overlayRef = ref<HTMLElement | null>(null)
+// Swipe right across the content area opens the drawer; horizontal scrollers
+// in the header (selection menu, suggestions) keep their own swipes.
+const NO_SWIPE_ZONES = '.selection-menu, .suggestions, .sort-menu'
+useSwipe(mainRef, {
+  start: (point, event) =>
+    isNarrowViewport() &&
+    outsideRightZone(point.x, window.innerWidth, 0.25) &&
+    !(event.target as HTMLElement | null)?.closest?.(NO_SWIPE_ZONES),
+  onSwipe: (direction) => {
+    if (direction === 'right') ui.openSidebar()
+  },
+})
+// Swipe left on the dimmed area beside the drawer closes it.
+useSwipe(overlayRef, {
+  start: () => isNarrowViewport(),
+  onSwipe: (direction) => {
+    if (direction === 'left') ui.closeSidebar()
+  },
+})
 
 const suggestions = ref<Tag[]>([])
 const uploadOpen = ref(false)
@@ -383,7 +413,7 @@ async function deleteSelected(): Promise<void> {
       @add-folder="folderModal = { mode: 'create', folder: null }"
     />
 
-    <div class="main-content">
+    <div ref="mainRef" class="main-content">
       <main>
         <FolderHeader
           :folder="folder"
@@ -447,6 +477,7 @@ async function deleteSelected(): Promise<void> {
   </div>
 
   <div
+    ref="overlayRef"
     class="sidebar-overlay"
     :class="ui.sidebarOpen ? 'visible' : 'hidden'"
     @click="ui.closeSidebar()"

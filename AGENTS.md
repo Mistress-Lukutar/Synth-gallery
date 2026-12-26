@@ -29,7 +29,8 @@ lives in `docs/vue3-architecture.md`.
   (layout/ gallery/ tags/ settings/ ai-chat/ common/), `views/` (Gallery,
   Login, ResetPassword, Settings, Admin{Users,Backups,Maintenance}),
   `lib/` (markdown SynthMD successor, tagLinks, noteHelpers, agentIcons,
-  searchQuery, webauthn), `composables/useMasonry.ts`.
+  searchQuery, webauthn, backStack, swipe), `composables/` (useMasonry,
+  useGalleryNav, useBackStack, useSwipe, useNarrowViewport).
 - **Serving**: Vite builds to `app/static/dist`; `app/main.py` `spa_fallback`
   catch-all serves `index.html` for client-side routes (API-prefix 404 guard,
   absolute asset rewrite, injects `window.__SYNTH_BASE_URL__`,
@@ -45,8 +46,49 @@ lives in `docs/vue3-architecture.md`.
 - **Gates**: `cd web && npm run typecheck && npm test && npm run build`
   (vue-tsc strict + Vitest + build into `app/static/dist`).
 - **Design parity**: component DOM/class names mirror the legacy markup 1:1;
-  the legacy stylesheet is carried over verbatim, so the dark theme is
+  the legacy stylesheet is carried over to `web/src/styles/app.css` (Vue-era
+  additions live in clearly marked sections at its end), so the dark theme is
   pixel-identical.
+- **Back stack** (`lib/backStack.ts`, successor of the legacy
+  BackButtonManager): a LIFO stack of open overlays (modals, lightbox + its
+  details panel, album editor, sidebar drawer, AI panel + chat-list drawer)
+  over the browser history. `register(id, close)` pushes one same-URL entry
+  whose marker lives under the single `__synthBack` key **merged over
+  vue-router's `history.state`** — never replace the router's
+  `back/current/position/scroll`: a port that did made a later `router.push`
+  land on `/undefined`, a route-less blank page. `unregister(id)` of the
+  topmost overlay pops its entry with `history.back()`, chaining over entries
+  of overlays closed together (lightbox + details panel). Escape closes the
+  topmost overlay; a back press (`popstate`) closes it instead of navigating;
+  with an empty stack it is an ordinary vue-router back through the folder
+  history. The app's first entry in a tab is marked `base` with a `guard`
+  entry above it: back from the guard bounces forward with the excursion
+  hidden from the router (legacy "never leave the app" trap, without history
+  growth or a folder reload). Two ordering rules keep this sound:
+  `listenForPopstate()` runs in `router/index.ts` **before `createRouter()`**
+  (Chrome invokes target-phase listeners in registration order — capture is
+  not prioritised — so this is what lets the bounce call
+  `stopImmediatePropagation()` before the router sees the pop), and
+  `router.afterEach` tags router-pushed entries with a `seq` (forward steps
+  are ignored; a reload on a tagged entry adds no second guard).
+  `router.beforeEach` awaits `whenSettled()`, so no navigation commits between
+  an `unregister()`-issued `history.back()` and its popstate. Declarative
+  wrapper for components with an `open` flag: `useBackStack(openRef, id,
+  close)`. Contract: `web/tests/back-stack.test.ts`.
+- **Touch gestures**: `lib/swipe.ts` (pure `classifySwipe`, start-zone
+  helpers, `isNarrowViewport`; `web/tests/swipe.test.ts`) +
+  `composables/useSwipe.ts` (passive touchstart/touchend; the gesture is
+  classified when the finger lifts, scrolling is never intercepted). Legacy
+  parity: below 900px a swipe right on the content area opens the sidebar
+  drawer, a swipe left on the drawer or its overlay closes it; the lightbox
+  steps on swipe left/right and a vertical swipe closes it (the arrow buttons
+  are hidden at ≤ 768px, so swipes are the only navigation there — the media
+  area is `touch-action: none`, notes keep native scrolling); the chat-list
+  drawer closes on swipe left and opens on a swipe right in the left 30 % of
+  the message area. In the folder tree a touch drag arms only after a 400 ms
+  hold (a scroll never moves a folder), `pointercancel` drops the drag, and a
+  drop on the source row itself is a no-op. The sidebar "More" flyout opens on
+  tap as well as on hover and expands in place below 900px.
 
 ## Technology Stack
 

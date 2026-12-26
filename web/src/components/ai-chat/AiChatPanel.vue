@@ -20,12 +20,18 @@ import ApprovalCards from './ApprovalCards.vue'
 import Composer from './Composer.vue'
 import ConversationList from './ConversationList.vue'
 import MessageList from './MessageList.vue'
+import { useBackStack } from '../../composables/useBackStack'
+import { useNarrowViewport } from '../../composables/useNarrowViewport'
+import { useSwipe } from '../../composables/useSwipe'
 import { agentColor, agentIconSvg } from '../../lib/agentIcons'
+import { register, unregister } from '../../lib/backStack'
+import { inLeftZone } from '../../lib/swipe'
 import { useAiChatStore } from '../../stores/aiChat'
 import { useUiStore } from '../../stores/ui'
 
 const store = useAiChatStore()
 const ui = useUiStore()
+const narrow = useNarrowViewport()
 
 const listVisible = ref(false)
 const agentMenuOpen = ref(false)
@@ -90,10 +96,38 @@ onBeforeUnmount(() => {
 })
 
 // --- list drawer ------------------------------------------------------------
-function isNarrowViewport(): boolean {
-  return typeof window !== 'undefined' && !!window.matchMedia &&
-    window.matchMedia('(max-width: 900px)').matches
-}
+const listRef = ref<HTMLElement | null>(null)
+const messageList = ref<InstanceType<typeof MessageList> | null>(null)
+const messagesEl = computed<HTMLElement | null>(() => messageList.value?.$el ?? null)
+
+// Back stack (legacy 'ai-chat-panel' registration): Escape / the mobile back
+// button close the panel. On phones the list drawer is an overlay on top of
+// it and closes first.
+onMounted(() => register('ai-chat-panel', () => ui.closeAiPanel()))
+onBeforeUnmount(() => unregister('ai-chat-panel'))
+useBackStack(
+  computed(() => listVisible.value && narrow.value),
+  'ai-chat-list',
+  () => {
+    listVisible.value = false
+  },
+)
+
+// Mobile gestures, mirroring the gallery sidebar (legacy setupListSwipe /
+// setupMainSwipe): swipe left on the open list closes it, swipe right from
+// the left edge of the message area opens it. The edge zone only — the rest
+// of the messages host horizontally scrollable tool-card bodies.
+useSwipe(listRef, {
+  onSwipe: (direction) => {
+    if (direction === 'left') listVisible.value = false
+  },
+})
+useSwipe(messagesEl, {
+  start: (point) => inLeftZone(point.x, window.innerWidth, 0.3),
+  onSwipe: (direction) => {
+    if (direction === 'right' && !listVisible.value) toggleList()
+  },
+})
 
 function toggleList(): void {
   if (listVisible.value) listVisible.value = false
@@ -107,12 +141,12 @@ function onSelectConversation(): void {
   agentMenuOpen.value = false
   // On phones the list overlays the conversation — close it, like the
   // folder sidebar does after picking a folder.
-  if (isNarrowViewport()) listVisible.value = false
+  if (narrow.value) listVisible.value = false
 }
 
 function resetToDraft(): void {
   store.newDraft()
-  if (isNarrowViewport()) listVisible.value = false
+  if (narrow.value) listVisible.value = false
 }
 
 // --- header ------------------------------------------------------------------
@@ -197,7 +231,7 @@ onBeforeUnmount(() => {
 
     <!-- Conversation list: in-panel column on desktop (widens the panel and
          pushes the content), fixed overlay drawer on mobile -->
-    <aside class="ai-chat-list">
+    <aside ref="listRef" class="ai-chat-list">
       <div class="ai-chat-list-header">
         <span class="ai-chat-list-title">Chats</span>
         <button
@@ -260,7 +294,7 @@ onBeforeUnmount(() => {
             class="ai-chat-icon-btn"
             title="Close"
             aria-label="Close AI chat"
-            @click="ui.toggleAiPanel()"
+            @click="ui.closeAiPanel()"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
               <line x1="18" y1="6" x2="6" y2="18" />
@@ -271,7 +305,7 @@ onBeforeUnmount(() => {
 
         <AgentMenu v-if="agentMenuOpen" @close="agentMenuOpen = false" />
 
-        <MessageList />
+        <MessageList ref="messageList" />
 
         <ApprovalCards
           @decide-vision="(action) => void store.decideVision(action)"
