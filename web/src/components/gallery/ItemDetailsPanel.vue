@@ -19,9 +19,14 @@ import { useBackStack } from '../../composables/useBackStack'
 import {
   copyText,
   formatMetadataValue,
+  removeMetadataChunk,
+  upsertMetadataChunk,
   writeMetadataDragData,
 } from '../../lib/metadataCards'
 import { useLightboxStore } from '../../stores/lightbox'
+import { useUiStore } from '../../stores/ui'
+import { updateItemMetadata } from '../../api/endpoints/items'
+import MetadataEditModal from './MetadataEditModal.vue'
 
 /** Rich item record from GET /api/items/{id}/metadata. */
 interface MetadataRecord {
@@ -37,11 +42,15 @@ interface MetadataRecord {
   uploaded_at: string | null
   updated_at?: string | null
   taken_at?: string | null
+  /** Item metadata blocks; the API field keeps its historical name. */
   png_text_chunks?: Record<string, string> | null
+  /** Edit-mode toggle for the header and the metadata cards (legacy itemCanEdit). */
+  can_edit?: boolean
   [key: string]: unknown
 }
 
 const lightbox = useLightboxStore()
+const ui = useUiStore()
 
 // Back stack: Escape / the mobile back button close the panel on top of the
 // lightbox first (legacy BackButtonManager 'item-details' registration);
@@ -70,6 +79,9 @@ let editor: EasyMDE | null = null
 
 const currentId = computed(() => lightbox.current?.id ?? null)
 
+// Edit permission carried by the metadata record (legacy window.itemCanEdit).
+const canEdit = computed(() => item.value?.can_edit !== false)
+
 // Metadata cards (legacy view mode): click-to-copy state and the drag guard.
 const metadataEntries = computed(() =>
   Object.entries(metadataChunks.value).map(([key, value]) => ({
@@ -82,6 +94,7 @@ let copiedTimer: ReturnType<typeof setTimeout> | undefined
 let dragJustStarted = false
 
 function onCardDragStart(entry: { key: string; value: string }, event: DragEvent): void {
+  if (editMode.value) return
   dragJustStarted = true
   if (event.dataTransfer) writeMetadataDragData(event.dataTransfer, entry.key, entry.value)
 }
@@ -93,7 +106,7 @@ function onCardDragEnd(): void {
 }
 
 async function onCardClick(entry: { key: string; value: string }): Promise<void> {
-  if (dragJustStarted) return
+  if (editMode.value || dragJustStarted) return
   const ok = await copyText(entry.value)
   if (ok) {
     copiedKey.value = entry.key
@@ -103,6 +116,48 @@ async function onCardClick(entry: { key: string; value: string }): Promise<void>
     }, 1200)
   } else {
     window.prompt('Copy value manually:', entry.value)
+  }
+}
+
+// Edit-mode metadata block modal (legacy openPngTextModal / savePngTextChunk
+// / deletePngTextChunk). The PUT re-sends the whole chunk map.
+const chunkModal = ref<{ mode: 'create' | 'edit'; key: string; value: string } | null>(null)
+const savingChunks = ref(false)
+
+function openChunkModal(key: string | null): void {
+  chunkModal.value =
+    key === null
+      ? { mode: 'create', key: '', value: '' }
+      : { mode: 'edit', key, value: metadataChunks.value[key] ?? '' }
+}
+
+async function saveChunk(key: string, value: string): Promise<void> {
+  if (!currentId.value || savingChunks.value) return
+  const originalKey = chunkModal.value?.mode === 'edit' ? chunkModal.value.key : null
+  savingChunks.value = true
+  try {
+    await updateItemMetadata(currentId.value, {
+      png_text_chunks: upsertMetadataChunk(metadataChunks.value, originalKey, key, value),
+    })
+    chunkModal.value = null
+    await load()
+  } catch {
+    ui.showToast('Failed to save metadata block', true)
+  } finally {
+    savingChunks.value = false
+  }
+}
+
+async function deleteChunk(key: string): Promise<void> {
+  if (!currentId.value) return
+  if (!window.confirm(`Delete metadata block "${key}"?`)) return
+  try {
+    await updateItemMetadata(currentId.value, {
+      png_text_chunks: removeMetadataChunk(metadataChunks.value, key),
+    })
+    await load()
+  } catch {
+    ui.showToast('Failed to delete metadata block', true)
   }
 }
 
@@ -125,6 +180,8 @@ async function load(): Promise<void> {
   // latest generation may write into the panel.
   if (gen !== loadGen) return
   item.value = details
+  // Read-only items must never sit in edit mode (legacy itemCanEdit gating).
+  if (details.can_edit === false) exitEditMode(false)
   tags.value = tagData.tags ?? []
   suggestions.value = sugg.tags ?? []
   metadataChunks.value = details.png_text_chunks ?? {}
@@ -260,6 +317,7 @@ onBeforeUnmount(() => {
     <div class="item-details-header">
       <h3>Details</h3>
       <button
+        v-if="canEdit"
         type="button"
         class="edit-mode-toggle"
         :title="editMode ? 'Save' : 'Edit'"
@@ -377,13 +435,13 @@ onBeforeUnmount(() => {
       <div class="metadata-cards-section">
         <div class="field-group">
           <label>Metadata</label>
-          <div class="metadata-grid" :class="{ hidden: !metadataEntries.length }">
+          <div class="metadata-grid" :class="{ hidden: !editMode && !metadataEntries.length }">
             <div
               v-for="entry in metadataEntries"
               :key="entry.key"
               class="metadata-card"
               :class="{ copied: copiedKey === entry.key }"
-              draggable="true"
+              :draggable="!editMode"
               :data-key="entry.key"
               :data-value="entry.value"
               :title="`${entry.key}: ${entry.value}`"
@@ -393,7 +451,32 @@ onBeforeUnmount(() => {
             >
               <div class="metadata-card-header">
                 <span class="metadata-card-key">{{ entry.key }}</span>
-                <button class="metadata-card-copy" type="button" title="Copy value" tabindex="-1">
+                <div v-if="editMode" class="metadata-card-actions">
+                  <button
+                    class="metadata-card-action"
+                    type="button"
+                    title="Edit"
+                    tabindex="-1"
+                    @click.stop="openChunkModal(entry.key)"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12">
+                      <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+                    </svg>
+                  </button>
+                  <button
+                    class="metadata-card-action delete"
+                    type="button"
+                    title="Delete"
+                    tabindex="-1"
+                    @click.stop="deleteChunk(entry.key)"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12">
+                      <polyline points="3 6 5 6 21 6" />
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                    </svg>
+                  </button>
+                </div>
+                <button v-else class="metadata-card-copy" type="button" title="Copy value" tabindex="-1">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12">
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
@@ -401,6 +484,17 @@ onBeforeUnmount(() => {
                 </button>
               </div>
               <div class="metadata-card-value">{{ entry.value }}</div>
+            </div>
+            <div
+              v-if="editMode"
+              class="metadata-card metadata-add-card"
+              title="Add metadata block"
+              @click="openChunkModal(null)"
+            >
+              <div class="metadata-add-card-content">
+                <span class="metadata-add-icon">+</span>
+                <span class="metadata-add-label">Add metadata</span>
+              </div>
             </div>
           </div>
         </div>
@@ -441,6 +535,16 @@ onBeforeUnmount(() => {
       </div>
     </div>
   </div>
+
+  <MetadataEditModal
+    :open="chunkModal !== null"
+    :mode="chunkModal?.mode ?? 'create'"
+    :initial-key="chunkModal?.key ?? ''"
+    :initial-value="chunkModal?.value ?? ''"
+    :saving="savingChunks"
+    @close="chunkModal = null"
+    @save="saveChunk"
+  />
 </template>
 
 <style scoped>

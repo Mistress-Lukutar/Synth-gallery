@@ -7,6 +7,8 @@ import {
   copyText,
   formatMetadataValue,
   metadataDragFileName,
+  removeMetadataChunk,
+  upsertMetadataChunk,
   writeMetadataDragData,
 } from '../src/lib/metadataCards'
 
@@ -105,6 +107,53 @@ describe('writeMetadataDragData', () => {
     expect(store['text/plain']).toBe('v')
     expect(store['text/html']).toBe('<pre>v</pre>')
     warn.mockRestore()
+  })
+})
+
+describe('upsertMetadataChunk', () => {
+  test('adds a new key when originalKey is null', () => {
+    const input = { a: '1' }
+    expect(upsertMetadataChunk(input, null, 'b', '2')).toEqual({ a: '1', b: '2' })
+  })
+
+  test('edits a value in place when the key stays the same', () => {
+    const input = { a: '1', b: '2' }
+    expect(upsertMetadataChunk(input, 'a', 'a', '9')).toEqual({ a: '9', b: '2' })
+  })
+
+  test('renames: the old key is gone, the new key is set', () => {
+    const input = { a: '1', b: '2' }
+    expect(upsertMetadataChunk(input, 'a', 'c', '3')).toEqual({ b: '2', c: '3' })
+  })
+
+  test('renaming onto an existing key overwrites it (legacy parity)', () => {
+    const input = { a: '1', b: '2' }
+    expect(upsertMetadataChunk(input, 'a', 'b', '3')).toEqual({ b: '3' })
+  })
+
+  test('originalKey = null never deletes anything', () => {
+    const input = { a: '1', b: '2' }
+    expect(upsertMetadataChunk(input, null, 'a', '9')).toEqual({ a: '9', b: '2' })
+  })
+
+  test('the input object is never mutated', () => {
+    const input = { a: '1' }
+    upsertMetadataChunk(input, 'a', 'b', '2')
+    upsertMetadataChunk(input, null, 'c', '3')
+    expect(input).toEqual({ a: '1' })
+  })
+})
+
+describe('removeMetadataChunk', () => {
+  test('removes only that key', () => {
+    const input = { a: '1', b: '2', c: '3' }
+    expect(removeMetadataChunk(input, 'b')).toEqual({ a: '1', c: '3' })
+  })
+
+  test('leaves the input untouched', () => {
+    const input = { a: '1' }
+    removeMetadataChunk(input, 'a')
+    expect(input).toEqual({ a: '1' })
   })
 })
 

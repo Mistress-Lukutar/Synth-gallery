@@ -1,7 +1,8 @@
 /**
  * Pure helpers for the metadata cards in the item details panel — 1:1 port
- * of the legacy gallery-tags.js view-mode behaviour (renderPngTextChunks /
- * handlePngTextDragStart / copyToClipboard). Behavior contract lives in
+ * of the legacy gallery-tags.js behaviour (renderPngTextChunks /
+ * handlePngTextDragStart / copyToClipboard in view mode, savePngTextChunk /
+ * deletePngTextChunk in edit mode). Behavior contract lives in
  * tests/metadata-cards.test.ts.
  */
 
@@ -49,6 +50,29 @@ export function writeMetadataDragData(dataTransfer: DataTransfer, key: string, v
   }
 
   dataTransfer.effectAllowed = 'copy'
+}
+
+/** Chunks after saving one block (legacy savePngTextChunk): a copy — the input is never mutated. */
+export function upsertMetadataChunk(
+  chunks: Record<string, string>,
+  originalKey: string | null,
+  key: string,
+  value: string,
+): Record<string, string> {
+  const next = { ...chunks }
+  // If renaming, remove old key (legacy: renaming onto an existing key overwrites it).
+  if (originalKey !== null && originalKey !== key) {
+    delete next[originalKey]
+  }
+  next[key] = value
+  return next
+}
+
+/** Chunks after deleting one block: a copy without the key. */
+export function removeMetadataChunk(chunks: Record<string, string>, key: string): Record<string, string> {
+  const next = { ...chunks }
+  delete next[key]
+  return next
 }
 
 /**

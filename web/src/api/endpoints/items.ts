@@ -19,7 +19,7 @@ export function getItem(itemId: string): Promise<ItemDetails> {
 
 export function updateItemMetadata(
   itemId: string,
-  body: { title?: string; description?: string },
+  body: { title?: string; description?: string; png_text_chunks?: Record<string, string> },
 ): Promise<unknown> {
   return apiSend(`/api/items/${itemId}/metadata`, 'PUT', body)
 }
