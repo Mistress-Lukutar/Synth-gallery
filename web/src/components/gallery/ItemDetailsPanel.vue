@@ -88,21 +88,28 @@ const canEdit = computed(() => item.value?.can_edit !== false)
 // DOMPurify), like the note reader — v-text showed the raw source.
 const descriptionHtml = computed(() => renderMarkdown(draftDescription.value))
 
-// Metadata cards (legacy view mode): click-to-copy state and the drag guard.
+// Metadata cards: `value` is the whitespace-collapsed display text, `raw` is
+// the stored value — copy and drag must carry the raw text, not the display.
 const metadataEntries = computed(() =>
   Object.entries(metadataChunks.value).map(([key, value]) => ({
     key,
     value: formatMetadataValue(value),
+    raw: value,
   })),
 )
+interface MetadataCardEntry {
+  key: string
+  value: string
+  raw: string
+}
 const copiedKey = ref<string | null>(null)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
 let dragJustStarted = false
 
-function onCardDragStart(entry: { key: string; value: string }, event: DragEvent): void {
+function onCardDragStart(entry: MetadataCardEntry, event: DragEvent): void {
   if (editMode.value) return
   dragJustStarted = true
-  if (event.dataTransfer) writeMetadataDragData(event.dataTransfer, entry.key, entry.value)
+  if (event.dataTransfer) writeMetadataDragData(event.dataTransfer, entry.key, entry.raw)
 }
 
 function onCardDragEnd(): void {
@@ -111,9 +118,9 @@ function onCardDragEnd(): void {
   }, 50)
 }
 
-async function onCardClick(entry: { key: string; value: string }): Promise<void> {
+async function onCardClick(entry: MetadataCardEntry): Promise<void> {
   if (editMode.value || dragJustStarted) return
-  const ok = await copyText(entry.value)
+  const ok = await copyText(entry.raw)
   if (ok) {
     copiedKey.value = entry.key
     clearTimeout(copiedTimer)
@@ -449,7 +456,7 @@ onBeforeUnmount(() => {
               :class="{ copied: copiedKey === entry.key }"
               :draggable="!editMode"
               :data-key="entry.key"
-              :data-value="entry.value"
+              :data-value="entry.raw"
               :title="`${entry.key}: ${entry.value}`"
               @dragstart="onCardDragStart(entry, $event)"
               @dragend="onCardDragEnd"
