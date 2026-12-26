@@ -7,13 +7,14 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiSend } from '../api/client'
-import { getAlbum, type AlbumDetail } from '../api/endpoints/albums'
+import { deleteAlbum, getAlbum, type AlbumDetail } from '../api/endpoints/albums'
 import { getItemRecord } from '../api/endpoints/items'
 import { searchItems, searchTags, type SearchResultCard } from '../api/endpoints/search'
 import type { GalleryCard, Tag } from '../api/types'
 import { sortCardsByDate } from '../composables/useMasonry'
 import { useSwipe } from '../composables/useSwipe'
 import { applySuggestionToInput, parseSearchQuery } from '../lib/searchQuery'
+import { deleteSelection } from '../lib/selectionDelete'
 import { isNarrowViewport, outsideRightZone } from '../lib/swipe'
 import { useGalleryNav } from '../composables/useGalleryNav'
 import AlbumModal from '../components/gallery/AlbumModal.vue'
@@ -394,12 +395,17 @@ function onAskAi(): void {
 }
 
 async function deleteSelected(): Promise<void> {
-  const ids = [...gallery.selectedItems]
-  if (!ids.length) return
-  if (!window.confirm(`Delete ${ids.length} selected item(s)?`)) return
-  for (const id of ids) {
-    await apiSend(`/api/items/${id}`, 'DELETE')
-  }
+  const itemIds = [...gallery.selectedItems]
+  const albumIds = [...gallery.selectedAlbums.keys()]
+  const total = itemIds.length + albumIds.length
+  if (total === 0) return
+  if (!window.confirm(`Delete ${total} items?`)) return
+  const { failed } = await deleteSelection(itemIds, albumIds, {
+    deleteItem: (id) => apiSend(`/api/items/${id}`, 'DELETE'),
+    deleteAlbum,
+  })
+  gallery.clearSelection()
+  if (failed > 0) ui.showToast(`Delete completed with ${failed} failures`, true)
   if (gallery.folderId) await navigateTo(gallery.folderId, 'replace')
 }
 </script>
