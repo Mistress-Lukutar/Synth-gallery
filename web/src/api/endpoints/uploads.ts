@@ -1,5 +1,6 @@
 /** Upload endpoints (multipart, XHR progress) and batch download. */
 import { apiUrl, uploadWithProgress, getCsrfToken, ApiError } from '../client'
+import type { DownloadPlan } from '../../lib/downloadConversion'
 
 export interface UploadResult {
   id: string
@@ -105,8 +106,31 @@ export async function uploadBulk(
   return items
 }
 
-export interface DownloadOptions {
+export interface ImageDownloadOptions {
   format: 'original' | 'jxl' | 'jpeg' | 'png' | 'webp'
+  jpeg_quality?: number
+  webp_quality?: number
+  webp_lossless?: boolean
+  jxl_quality?: number
+  jxl_effort?: number
+  png_optimize?: boolean
+}
+
+export interface VideoDownloadOptions {
+  format: 'original' | 'mp4' | 'webm'
+  quality?: number
+  scale?: string
+}
+
+export interface AudioDownloadOptions {
+  format: 'original' | 'mp3' | 'aac' | 'opus' | 'wav' | 'flac'
+  bitrate?: number
+}
+
+export interface DownloadOptions {
+  image: ImageDownloadOptions
+  video?: VideoDownloadOptions
+  audio?: AudioDownloadOptions
   embed_metadata?: boolean
 }
 
@@ -134,4 +158,23 @@ export async function batchDownload(
     blob: await response.blob(),
     filename: match ? match[1] : 'download.zip',
   }
+}
+
+export async function fetchDownloadKinds(
+  itemIds: string[],
+  albumIds: string[],
+): Promise<DownloadPlan> {
+  const response = await fetch(apiUrl('/api/items/download-kinds'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(getCsrfToken() ? { 'X-CSRF-Token': getCsrfToken() } : {}),
+    },
+    body: JSON.stringify({ item_ids: itemIds, album_ids: albumIds }),
+  })
+  if (!response.ok) {
+    throw new ApiError(response.status, `HTTP ${response.status}`)
+  }
+  return (await response.json()) as DownloadPlan
 }
