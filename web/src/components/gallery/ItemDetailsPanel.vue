@@ -16,6 +16,11 @@ import {
 } from '../../api/endpoints/tags'
 import type { Tag } from '../../api/types'
 import { useBackStack } from '../../composables/useBackStack'
+import {
+  copyText,
+  formatMetadataValue,
+  writeMetadataDragData,
+} from '../../lib/metadataCards'
 import { useLightboxStore } from '../../stores/lightbox'
 
 /** Rich item record from GET /api/items/{id}/metadata. */
@@ -65,12 +70,52 @@ let editor: EasyMDE | null = null
 
 const currentId = computed(() => lightbox.current?.id ?? null)
 
+// Metadata cards (legacy view mode): click-to-copy state and the drag guard.
+const metadataEntries = computed(() =>
+  Object.entries(pngChunks.value).map(([key, value]) => ({
+    key,
+    value: formatMetadataValue(value),
+  })),
+)
+const copiedKey = ref<string | null>(null)
+let copiedTimer: ReturnType<typeof setTimeout> | undefined
+let dragJustStarted = false
+
+function onCardDragStart(entry: { key: string; value: string }, event: DragEvent): void {
+  dragJustStarted = true
+  if (event.dataTransfer) writeMetadataDragData(event.dataTransfer, entry.key, entry.value)
+}
+
+function onCardDragEnd(): void {
+  setTimeout(() => {
+    dragJustStarted = false
+  }, 50)
+}
+
+async function onCardClick(entry: { key: string; value: string }): Promise<void> {
+  if (dragJustStarted) return
+  const ok = await copyText(entry.value)
+  if (ok) {
+    copiedKey.value = entry.key
+    clearTimeout(copiedTimer)
+    copiedTimer = setTimeout(() => {
+      copiedKey.value = null
+    }, 1200)
+  } else {
+    window.prompt('Copy value manually:', entry.value)
+  }
+}
+
 let loadGen = 0
 
 async function load(): Promise<void> {
   const id = currentId.value
   if (!id) return
   const gen = ++loadGen
+  // Switching items must never inherit stale card state.
+  dragJustStarted = false
+  clearTimeout(copiedTimer)
+  copiedKey.value = null
   const [details, tagData, sugg] = await Promise.all([
     apiGet<MetadataRecord>(`/api/items/${id}/metadata`),
     getItemTags(id),
@@ -332,10 +377,30 @@ onBeforeUnmount(() => {
       <div class="png-text-section">
         <div class="field-group">
           <label>Metadata</label>
-          <div class="png-text-grid">
-            <div v-for="(value, key) in pngChunks" :key="key" class="png-text-entry">
-              <span class="png-text-key">{{ key }}</span>
-              <span class="png-text-value">{{ value }}</span>
+          <div class="png-text-grid" :class="{ hidden: !metadataEntries.length }">
+            <div
+              v-for="entry in metadataEntries"
+              :key="entry.key"
+              class="png-text-card"
+              :class="{ copied: copiedKey === entry.key }"
+              draggable="true"
+              :data-key="entry.key"
+              :data-value="entry.value"
+              :title="`${entry.key}: ${entry.value}`"
+              @dragstart="onCardDragStart(entry, $event)"
+              @dragend="onCardDragEnd"
+              @click="onCardClick(entry)"
+            >
+              <div class="png-text-card-header">
+                <span class="png-text-card-key">{{ entry.key }}</span>
+                <button class="png-text-card-copy" type="button" title="Copy value" tabindex="-1">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                </button>
+              </div>
+              <div class="png-text-card-value">{{ entry.value }}</div>
             </div>
           </div>
         </div>
