@@ -248,6 +248,104 @@ def probe_video_tags(file_path: Path) -> dict[str, str]:
     }
 
 
+def transcode_video(
+    in_path: Path,
+    out_path: Path,
+    fmt: str = 'mp4',
+    crf: int = 23,
+    scale_height: int | None = None,
+    timeout: int = 3600,
+) -> bool:
+    '''Re-encode a video file into MP4 (h264+aac) or WebM (vp9+opus).
+
+    Args:
+        in_path: Source video file.
+        out_path: Destination file (extension picks the container).
+        fmt: ``'mp4'`` or ``'webm'``.
+        crf: Quality constant (lower = better); ``-b:v 0`` for VP9.
+        scale_height: Optional target height in px; width scales
+            proportionally (``scale=-2:H``). None keeps the original size.
+        timeout: Subprocess timeout in seconds (large files encode slow).
+
+    Returns:
+        True when ffmpeg produced the output file, False otherwise.
+    '''
+    binary = _get_ffmpeg_binary('ffmpeg')
+    if binary is None:
+        logger.warning('ffmpeg binary not found; cannot transcode video')
+        return False
+
+    args = ['-y', '-i', str(in_path)]
+    if fmt == 'webm':
+        args += [
+            '-c:v', 'libvpx-vp9', '-b:v', '0', '-crf', str(crf),
+            '-c:a', 'libopus', '-b:a', '128k',
+        ]
+    else:
+        args += [
+            '-c:v', 'libx264', '-preset', 'medium', '-crf', str(crf),
+            '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart',
+        ]
+    if scale_height:
+        args += ['-vf', f'scale=-2:{scale_height}']
+    args.append(str(out_path))
+
+    result = _run_tool(binary, args, timeout=timeout)
+    if result.returncode != 0 or not out_path.exists():
+        logger.warning(
+            'ffmpeg video transcode failed (code %s): %s',
+            result.returncode,
+            (result.stderr or '').strip()[:200],
+        )
+        return False
+    return True
+
+
+def transcode_audio(
+    in_path: Path,
+    out_path: Path,
+    codec: str = 'mp3',
+    bitrate_kbps: int = 192,
+    timeout: int = 1800,
+) -> bool:
+    '''Transcode an audio stream into MP3 / AAC / Opus / WAV / FLAC.
+
+    The video stream is dropped (``-vn``). Lossless targets (wav, flac)
+    ignore *bitrate_kbps*.
+
+    Returns:
+        True when ffmpeg produced the output file, False otherwise.
+    '''
+    binary = _get_ffmpeg_binary('ffmpeg')
+    if binary is None:
+        logger.warning('ffmpeg binary not found; cannot transcode audio')
+        return False
+
+    if codec == 'mp3':
+        enc = ['-c:a', 'libmp3lame', '-b:a', f'{bitrate_kbps}k']
+    elif codec == 'aac':
+        enc = ['-c:a', 'aac', '-b:a', f'{bitrate_kbps}k']
+    elif codec == 'opus':
+        enc = ['-c:a', 'libopus', '-b:a', f'{bitrate_kbps}k']
+    elif codec == 'wav':
+        enc = ['-c:a', 'pcm_s16le']
+    elif codec == 'flac':
+        enc = ['-c:a', 'flac']
+    else:
+        logger.warning('unsupported audio codec: %s', codec)
+        return False
+
+    result = _run_tool(binary, ['-y', '-i', str(in_path), '-vn'] + enc + [str(out_path)], timeout=timeout)
+    if result.returncode != 0 or not out_path.exists():
+        logger.warning(
+            'ffmpeg audio transcode failed (code %s): %s',
+            result.returncode,
+            (result.stderr or '').strip()[:200],
+        )
+        return False
+    return True
+
+
 def extract_video_thumbnail(
     in_path: Path,
     out_path: Path,

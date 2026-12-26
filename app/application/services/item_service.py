@@ -37,11 +37,12 @@ from app.infrastructure.services.ffmpeg import (
     probe_media,
     probe_video_tags,
 )
+from app.infrastructure.services.image_conversion import ConversionSettings
 from app.infrastructure.services.jxl import is_jxl_content
-from app.infrastructure.services.jxl_encoder import (
-    JxlEncodeError,
-    encode_to_jxl,
-    is_jxl_encoding_available,
+from app.infrastructure.services.jxl_encoder import is_jxl_encoding_available
+from app.infrastructure.services.media_converter import (
+    MediaConversionError,
+    convert_image_bytes,
 )
 from app.infrastructure.services.media import (
     create_thumbnail_file,
@@ -182,17 +183,21 @@ class ItemService:
             return source_path, content_type, False
 
         try:
-            is_jpeg = content_type == 'image/jpeg'
-            if jxl_options.lossless:
-                transcoded = encode_to_jxl(
-                    content, is_jpeg=is_jpeg, effort=jxl_options.effort,
-                )
-            else:
-                transcoded = encode_to_jxl(
-                    content, is_jpeg=is_jpeg, quality=jxl_options.quality,
-                    effort=jxl_options.effort,
-                )
-        except JxlEncodeError as exc:
+            # Private use of the unified converter: the same image entry
+            # the download modal goes through, with the per-upload JXL
+            # options mapped onto its conversion settings.
+            converted = convert_image_bytes(
+                content,
+                content_type,
+                ConversionSettings(
+                    format='jxl',
+                    jxl_quality=None if jxl_options.lossless else jxl_options.quality,
+                    jxl_effort=jxl_options.effort,
+                    embed_metadata=False,
+                ),
+            )
+            transcoded = converted.data
+        except MediaConversionError as exc:
             logger.warning('JXL transcode failed, keeping original: %s', exc)
             return source_path, content_type, False
 

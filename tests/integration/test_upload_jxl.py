@@ -19,6 +19,7 @@ from PIL import Image
 
 import app.application.services.item_service as item_service_module
 import app.config as config_module
+import app.infrastructure.services.image_conversion as image_conversion_module
 from app.config import CSRF_COOKIE_NAME
 
 import os
@@ -410,7 +411,7 @@ class TestJxlUploadOptions:
         '''Uploading a JPEG without JXL fields should use lossy q=95, e=7.'''
         fake_jxl = b'\x00\x00\x00\x0cJXL fake'
         with patch.object(
-            item_service_module,
+            image_conversion_module,
             'encode_to_jxl',
             return_value=fake_jxl,
         ) as mock_encode:
@@ -426,7 +427,6 @@ class TestJxlUploadOptions:
         kwargs = mock_encode.call_args.kwargs
         assert kwargs['quality'] == 95
         assert kwargs['effort'] == 7
-        assert kwargs['is_jpeg'] is True
 
         # Verify stored content type is JXL
         meta_response = authenticated_client.get(
@@ -445,7 +445,7 @@ class TestJxlUploadOptions:
         '''jxl_lossless=true should omit quality and forward the chosen effort.'''
         fake_jxl = b'\x00\x00\x00\x0cJXL fake'
         with patch.object(
-            item_service_module,
+            image_conversion_module,
             'encode_to_jxl',
             return_value=fake_jxl,
         ) as mock_encode:
@@ -464,8 +464,8 @@ class TestJxlUploadOptions:
         mock_encode.assert_called_once()
         kwargs = mock_encode.call_args.kwargs
         assert kwargs['effort'] == 6
-        assert 'quality' not in kwargs
-        assert kwargs['is_jpeg'] is True
+        # Lossless upload -> converter passes quality=None (cjxl -d 0).
+        assert kwargs['quality'] is None
 
     def test_custom_quality_effort_passthrough(
         self,
@@ -476,7 +476,7 @@ class TestJxlUploadOptions:
         '''Custom jxl_quality and jxl_effort should be forwarded to encode_to_jxl.'''
         fake_jxl = b'\x00\x00\x00\x0cJXL fake'
         with patch.object(
-            item_service_module,
+            image_conversion_module,
             'encode_to_jxl',
             return_value=fake_jxl,
         ) as mock_encode:
@@ -505,7 +505,7 @@ class TestJxlUploadOptions:
         '''jxl_quality=150 should return 422 (FastAPI validation).'''
         fake_jxl = b'\x00\x00\x00\x0cJXL fake'
         with patch.object(
-            item_service_module,
+            image_conversion_module,
             'encode_to_jxl',
             return_value=fake_jxl,
         ) as mock_encode:
@@ -530,7 +530,7 @@ class TestJxlUploadOptions:
         '''A file with MIME image/jxl should skip encoding entirely.'''
         fake_jxl = b'\x00\x00\x00\x0cJXL fake'
         with patch.object(
-            item_service_module,
+            image_conversion_module,
             'encode_to_jxl',
             return_value=fake_jxl,
         ) as mock_encode:
@@ -563,7 +563,7 @@ class TestJxlUploadOptions:
         jxl_magic = b'\x00\x00\x00\x0cJXL ' + b'\x00' * 64
         fake_jxl = jxl_magic
         with patch.object(
-            item_service_module,
+            image_conversion_module,
             'encode_to_jxl',
             return_value=fake_jxl,
         ) as mock_encode:
@@ -600,7 +600,7 @@ class TestJxlUploadOptions:
         mp4_bytes = mp4_header + b'\x00' * 1000
 
         with patch.object(
-            item_service_module,
+            image_conversion_module,
             'encode_to_jxl',
             return_value=fake_jxl,
         ) as mock_encode:

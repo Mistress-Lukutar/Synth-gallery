@@ -58,6 +58,7 @@ class ConversionSettings:
         jpeg_quality: JPEG quality 1-100 (lossy).
         webp_quality: WebP quality 1-100 (ignored when lossless).
         webp_lossless: Encode WebP losslessly instead.
+        jxl_quality: cjxl quality 1-100; None encodes losslessly.
         jxl_effort: cjxl effort override (1-9); None uses JXL_EFFORT.
         png_optimize: Ask Pillow to optimize the PNG payload.
         embed_metadata: Embed the item's DB metadata into converted
@@ -68,6 +69,7 @@ class ConversionSettings:
     jpeg_quality: int = 90
     webp_quality: int = 90
     webp_lossless: bool = False
+    jxl_quality: int | None = None
     jxl_effort: int | None = None
     png_optimize: bool = True
     embed_metadata: bool = True
@@ -159,7 +161,9 @@ def convert_image(
     try:
         if settings.format == 'jxl':
             converted = encode_to_jxl(
-                data, effort=settings.jxl_effort
+                data,
+                effort=settings.jxl_effort,
+                quality=settings.jxl_quality,
             )
         elif settings.format == 'jpeg' and source_content_type == 'image/jxl':
             # cjxl --lossless_jpeg transcodes keep the original JPEG inside
