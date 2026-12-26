@@ -10,11 +10,11 @@ import { apiSend } from '../api/client'
 import { deleteAlbum, getAlbum, type AlbumDetail } from '../api/endpoints/albums'
 import { getItemRecord } from '../api/endpoints/items'
 import { searchItems, searchTags, type SearchResultCard } from '../api/endpoints/search'
-import type { GalleryCard, Tag } from '../api/types'
+import type { AlbumCardItem, GalleryCard, Tag } from '../api/types'
 import { sortCardsByDate } from '../composables/useMasonry'
 import { useSwipe } from '../composables/useSwipe'
 import { applySuggestionToInput, parseSearchQuery } from '../lib/searchQuery'
-import { deleteSelection } from '../lib/selectionDelete'
+import { deleteSelection, deleteSelectionConfirmMessage } from '../lib/selectionDelete'
 import { isNarrowViewport, outsideRightZone } from '../lib/swipe'
 import { useGalleryNav } from '../composables/useGalleryNav'
 import AlbumModal from '../components/gallery/AlbumModal.vue'
@@ -397,9 +397,14 @@ function onAskAi(): void {
 async function deleteSelected(): Promise<void> {
   const itemIds = [...gallery.selectedItems]
   const albumIds = [...gallery.selectedAlbums.keys()]
-  const total = itemIds.length + albumIds.length
-  if (total === 0) return
-  if (!window.confirm(`Delete ${total} items?`)) return
+  if (!itemIds.length && !albumIds.length) return
+  // An album is deleted with its whole content, not only the members a tag
+  // search matched: count by the card, falling back to the selection weight.
+  const albumItemCount = albumIds.reduce((sum, id) => {
+    const card = displayedCards.value.find((c) => c.type === 'album' && c.id === id)
+    return sum + ((card as AlbumCardItem | undefined)?.item_count ?? gallery.selectedAlbums.get(id) ?? 0)
+  }, 0)
+  if (!window.confirm(deleteSelectionConfirmMessage(itemIds.length, albumIds.length, albumItemCount))) return
   const { failed } = await deleteSelection(itemIds, albumIds, {
     deleteItem: (id) => apiSend(`/api/items/${id}`, 'DELETE'),
     deleteAlbum,

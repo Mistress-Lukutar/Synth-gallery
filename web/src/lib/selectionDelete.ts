@@ -40,3 +40,24 @@ export async function deleteSelection(
   const failed = results.filter((r) => r.status === 'rejected').length
   return { total: promises.length, failed }
 }
+
+/**
+ * Confirm text for deleting a selection. Deleting an album removes every
+ * item inside it as well — the album endpoint deletes its members together
+ * with their files — so `albumItemCount` is what the selected albums really
+ * cost. A selection of plain items keeps the legacy wording.
+ */
+export function deleteSelectionConfirmMessage(
+  itemCount: number,
+  albumCount: number,
+  albumItemCount: number,
+): string {
+  const total = itemCount + albumItemCount
+  if (albumCount === 0) return `Delete ${total} items?`
+  const albumWord = `album${albumCount === 1 ? '' : 's'}`
+  const pronoun = albumCount === 1 ? 'it' : 'them'
+  return (
+    `Delete ${total} items? The selected ${albumWord} and everything inside ` +
+    `${pronoun} will be deleted too, including files.`
+  )
+}

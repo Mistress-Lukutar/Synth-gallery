@@ -115,7 +115,16 @@ function onAdded(): void {
 async function onDeleteAlbum(): Promise<void> {
   if (!album.value) return
   const name = album.value.name || 'this album'
-  if (!window.confirm(`Delete album "${name}"? The photos stay in the folder.`)) return
+  // Deleting an album deletes every item inside it as well (files included).
+  const count = album.value.item_count
+  const noun = count === 1 ? 'item' : 'items'
+  if (
+    !window.confirm(
+      `Delete album "${name}"? All ${count} ${noun} inside it will be deleted too, including their files.`,
+    )
+  ) {
+    return
+  }
   try {
     await deleteAlbum(album.value.id)
   } catch (e) {

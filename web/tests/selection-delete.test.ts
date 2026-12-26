@@ -3,7 +3,7 @@
  * contract: parallel calls, allSettled, albums deleted as units.
  */
 import { describe, expect, test, vi } from 'vitest'
-import { deleteSelection } from '../src/lib/selectionDelete'
+import { deleteSelection, deleteSelectionConfirmMessage } from '../src/lib/selectionDelete'
 
 describe('deleteSelection', () => {
   test('items only: deleteItem once per id, deleteAlbum never', async () => {
@@ -60,5 +60,24 @@ describe('deleteSelection', () => {
     expect(deleteItem).not.toHaveBeenCalled()
     expect(deleteAlbum).not.toHaveBeenCalled()
     expect(result).toEqual({ total: 0, failed: 0 })
+  })
+})
+
+describe('deleteSelectionConfirmMessage', () => {
+  test('items only: the legacy wording', () => {
+    expect(deleteSelectionConfirmMessage(3, 0, 0)).toBe('Delete 3 items?')
+    expect(deleteSelectionConfirmMessage(1, 0, 0)).toBe('Delete 1 items?')
+  })
+
+  test('one album: counts its items and warns that they go with it', () => {
+    expect(deleteSelectionConfirmMessage(0, 1, 4)).toBe(
+      'Delete 4 items? The selected album and everything inside it will be deleted too, including files.',
+    )
+  })
+
+  test('mixed selection: item count plus the albums contents', () => {
+    expect(deleteSelectionConfirmMessage(2, 2, 5)).toBe(
+      'Delete 7 items? The selected albums and everything inside them will be deleted too, including files.',
+    )
   })
 })
