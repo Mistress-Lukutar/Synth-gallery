@@ -25,6 +25,7 @@ import {
 } from '../../lib/metadataCards'
 import { useLightboxStore } from '../../stores/lightbox'
 import { useUiStore } from '../../stores/ui'
+import { renderMarkdown } from '../../lib/markdown'
 import TagChip from '../common/TagChip.vue'
 import { updateItemMetadata } from '../../api/endpoints/items'
 import MetadataEditModal from './MetadataEditModal.vue'
@@ -82,6 +83,10 @@ const currentId = computed(() => lightbox.current?.id ?? null)
 
 // Edit permission carried by the metadata record (legacy window.itemCanEdit).
 const canEdit = computed(() => item.value?.can_edit !== false)
+
+// The description preview renders markdown (renderMarkdown sanitises via
+// DOMPurify), like the note reader — v-text showed the raw source.
+const descriptionHtml = computed(() => renderMarkdown(draftDescription.value))
 
 // Metadata cards (legacy view mode): click-to-copy state and the drag guard.
 const metadataEntries = computed(() =>
@@ -368,7 +373,7 @@ onBeforeUnmount(() => {
               <div
                 v-if="!editMode && draftDescription"
                 class="markdown-preview"
-                v-text="draftDescription"
+                v-html="descriptionHtml"
               ></div>
               <div v-else-if="!editMode" class="markdown-preview hidden"></div>
             </div>

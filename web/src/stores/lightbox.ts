@@ -125,7 +125,8 @@ export const useLightboxStore = defineStore('lightbox', () => {
   function step(delta: number): void {
     if (!navCards.value.length) return
     index.value = (index.value + delta + navCards.value.length) % navCards.value.length
-    detailsOpen.value = false
+    // The details panel stays open across navigation and reloads for the new
+    // active item (ItemDetailsPanel watches currentId).
     resetZoom()
   }
 
