@@ -11,7 +11,7 @@ Covers the reworked POST /api/items/batch-download endpoint:
 - A single selected file is served directly (no ZIP).
 - Two or more files are packed into a ZIP (spooled, streamed).
 - Images are converted to the requested format; videos pass through
-  unchanged regardless of the chosen options.
+  unchanged unless a video target (mp4/webm) is chosen.
 - Duplicate titles are deduplicated inside the archive.
 - JXL-stored images are served as-is for the default (jxl) format.
 '''
@@ -138,7 +138,7 @@ class TestOriginalFormat:
 
         resp = _batch_download(authenticated_client, {
             'item_ids': [a['id'], b['id']],
-            'options': {'format': 'original'},
+            'options': {'image': {'format': 'original'}},
         })
 
         assert resp.status_code == 200, resp.text
@@ -172,7 +172,7 @@ class TestOriginalFormat:
     ):
         resp = _batch_download(authenticated_client, {
             'item_ids': ['whatever'],
-            'options': {'format': 'original'},
+            'options': {'image': {'format': 'original'}},
         })
         # 404 (no accessible items), NOT 422 — the format itself is valid.
         assert resp.status_code == 404
@@ -196,7 +196,7 @@ class TestJxlReconstruction:
 
         resp = _batch_download(authenticated_client, {
             'item_ids': [data['id']],
-            'options': {'format': 'jpeg', 'jpeg_quality': 85},
+            'options': {'image': {'format': 'jpeg', 'jpeg_quality': 85}},
         })
 
         assert resp.status_code == 200, resp.text
@@ -224,7 +224,7 @@ class TestJxlReconstruction:
 
         resp = _batch_download(authenticated_client, {
             'item_ids': [data['id']],
-            'options': {'format': 'jpeg', 'jpeg_quality': 85},
+            'options': {'image': {'format': 'jpeg', 'jpeg_quality': 85}},
         })
 
         assert resp.status_code == 200, resp.text
@@ -252,7 +252,7 @@ class TestAlbumDownload:
         resp = _batch_download(authenticated_client, {
             'item_ids': [],
             'album_ids': [album_id],
-            'options': {'format': 'png'},
+            'options': {'image': {'format': 'png'}},
         })
 
         assert resp.status_code == 200, resp.text
@@ -282,7 +282,7 @@ class TestAlbumDownload:
 
         resp = _batch_download(authenticated_client, {
             'album_ids': [album_id],
-            'options': {'format': 'jpeg'},
+            'options': {'image': {'format': 'jpeg'}},
         })
         assert resp.status_code == 200
         assert 'Solo Album.zip' in resp.headers['content-disposition']
@@ -298,7 +298,7 @@ class TestAlbumDownload:
 
         resp = _batch_download(authenticated_client, {
             'album_ids': [album_id],
-            'options': {'format': 'png'},
+            'options': {'image': {'format': 'png'}},
         })
 
         # One resolved file -> direct download even though an album was chosen
@@ -318,7 +318,7 @@ class TestSingleFileDownload:
 
         resp = _batch_download(authenticated_client, {
             'item_ids': [data['id']],
-            'options': {'format': 'jpeg', 'jpeg_quality': 85},
+            'options': {'image': {'format': 'jpeg', 'jpeg_quality': 85}},
         })
 
         assert resp.status_code == 200, resp.text
@@ -337,7 +337,7 @@ class TestSingleFileDownload:
 
         resp = _batch_download(authenticated_client, {
             'item_ids': [data['id']],
-            'options': {'format': 'webp', 'webp_quality': 80},
+            'options': {'image': {'format': 'webp', 'webp_quality': 80}},
         })
 
         assert resp.status_code == 200
@@ -355,7 +355,7 @@ class TestSingleFileDownload:
 
         resp = _batch_download(authenticated_client, {
             'item_ids': [data['id']],
-            'options': {'format': 'jpeg'},
+            'options': {'image': {'format': 'jpeg'}},
         })
 
         assert resp.status_code == 200, resp.text
@@ -378,7 +378,7 @@ class TestZipDownload:
 
         resp = _batch_download(authenticated_client, {
             'item_ids': ids,
-            'options': {'format': 'jpeg'},
+            'options': {'image': {'format': 'jpeg'}},
         })
 
         assert resp.status_code == 200
@@ -400,7 +400,7 @@ class TestZipDownload:
 
         resp = _batch_download(authenticated_client, {
             'item_ids': ids,
-            'options': {'format': 'png'},
+            'options': {'image': {'format': 'png'}},
         })
 
         assert resp.status_code == 200
@@ -418,7 +418,7 @@ class TestZipDownload:
 
         resp = _batch_download(authenticated_client, {
             'item_ids': [video['id'], photo['id']],
-            'options': {'format': 'jpeg'},
+            'options': {'image': {'format': 'jpeg'}},
         })
 
         assert resp.status_code == 200
@@ -499,7 +499,7 @@ class TestNullNameAlbums:
 
         resp = _batch_download(authenticated_client, {
             'album_ids': [album_id],
-            'options': {'format': 'png'},
+            'options': {'image': {'format': 'png'}},
         })
 
         assert resp.status_code == 200, resp.text
@@ -540,7 +540,7 @@ class TestNullNameAlbums:
 
         resp = _batch_download(authenticated_client, {
             'album_ids': album_ids,
-            'options': {'format': 'png'},
+            'options': {'image': {'format': 'png'}},
         })
 
         assert resp.status_code == 200, resp.text
@@ -551,6 +551,94 @@ class TestNullNameAlbums:
                 'album-aaaaaaaa/u0.png',
                 'album-bbbbbbbb/u1.png',
             ]
+
+
+class TestVideoConversion:
+    '''Video targets re-encode through ffmpeg; original stays passthrough.'''
+
+    def test_video_converted_to_mp4(
+        self, authenticated_client, test_folder
+    ):
+        mkv_bytes = _make_mkv_bytes()
+        data = _upload(authenticated_client, test_folder,
+                       'clip.mkv', mkv_bytes, 'video/x-matroska')
+
+        resp = _batch_download(authenticated_client, {
+            'item_ids': [data['id']],
+            'options': {'video': {'format': 'mp4', 'quality': 28}},
+        })
+
+        assert resp.status_code == 200, resp.text
+        assert resp.headers['content-type'] == 'video/mp4'
+        assert 'clip.mp4' in resp.headers['content-disposition']
+        # Produced by x264: MP4 container magic (ftyp box).
+        assert b'ftyp' in resp.content[:64]
+
+    def test_video_original_passthrough_ignores_image_format(
+        self, authenticated_client, test_folder
+    ):
+        '''An image-only conversion request never touches the video.'''
+        mkv_bytes = _make_mkv_bytes()
+        data = _upload(authenticated_client, test_folder,
+                       'clip.mkv', mkv_bytes, 'video/x-matroska')
+
+        resp = _batch_download(authenticated_client, {
+            'item_ids': [data['id']],
+            'options': {'image': {'format': 'jpeg'}},
+        })
+
+        assert resp.status_code == 200, resp.text
+        assert resp.headers['content-type'] == 'video/x-matroska'
+        assert resp.content == mkv_bytes
+
+
+class TestDownloadKinds:
+    '''The kind-summary endpoint drives the download modal columns.'''
+
+    def test_mixed_selection_counts_by_kind(
+        self, authenticated_client, test_folder, test_image_bytes
+    ):
+        mkv_bytes = _make_mkv_bytes()
+        photo = _upload(authenticated_client, test_folder,
+                        'photo.jpg', test_image_bytes, 'image/jpeg')
+        video = _upload(authenticated_client, test_folder,
+                        'clip.mkv', mkv_bytes, 'video/x-matroska')
+        note = _upload(authenticated_client, test_folder,
+                       'note.txt', b'hello', 'text/plain')
+        album_id = _make_album(authenticated_client, test_folder, 'Mix',
+                               [photo['id']])
+
+        resp = authenticated_client.post(
+            '/api/items/download-kinds',
+            json={
+                'item_ids': [video['id'], note['id']],
+                'album_ids': [album_id],
+            },
+            headers=_csrf_headers(authenticated_client),
+        )
+
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body['kinds'] == {'image': 1, 'video': 1, 'audio': 0, 'note': 1}
+        # The format catalog rides along for the modal columns.
+        assert [f['format'] for f in body['formats']['image']] == [
+            'original', 'jxl', 'jpeg', 'png', 'webp',
+        ]
+        assert [f['format'] for f in body['formats']['video']] == [
+            'original', 'mp4', 'webm',
+        ]
+        assert body['formats']['note'][0]['format'] == 'original'
+
+    def test_empty_selection_returns_zero_counts(self, authenticated_client):
+        resp = authenticated_client.post(
+            '/api/items/download-kinds',
+            json={'item_ids': [], 'album_ids': []},
+            headers=_csrf_headers(authenticated_client),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()['kinds'] == {
+            'image': 0, 'video': 0, 'audio': 0, 'note': 0,
+        }
 
 
 class TestValidation:
@@ -566,13 +654,13 @@ class TestValidation:
     def test_unknown_format_rejected(self, authenticated_client):
         resp = _batch_download(authenticated_client, {
             'item_ids': ['whatever'],
-            'options': {'format': 'tiff'},
+            'options': {'image': {'format': 'tiff'}},
         })
         assert resp.status_code == 422
 
     def test_quality_out_of_range_rejected(self, authenticated_client):
         resp = _batch_download(authenticated_client, {
             'item_ids': ['whatever'],
-            'options': {'format': 'jpeg', 'jpeg_quality': 150},
+            'options': {'image': {'format': 'jpeg', 'jpeg_quality': 150}},
         })
         assert resp.status_code == 422

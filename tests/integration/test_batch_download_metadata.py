@@ -87,7 +87,7 @@ def test_converted_download_embeds_db_metadata(
 
     resp = _batch_download(
         authenticated_client, item_id,
-        {'format': 'jpeg', 'embed_metadata': True},
+        {'image': {'format': 'jpeg'}, 'embed_metadata': True},
     )
     assert resp.status_code == 200, resp.text
     assert 'attachment' in resp.headers.get('Content-Disposition', '')
@@ -112,7 +112,7 @@ def test_embed_metadata_false_skips_embedding(
 
     resp = _batch_download(
         authenticated_client, item_id,
-        {'format': 'jpeg', 'embed_metadata': False},
+        {'image': {'format': 'jpeg'}, 'embed_metadata': False},
     )
     assert resp.status_code == 200, resp.text
     exif = Image.open(io.BytesIO(resp.content)).getexif()
@@ -129,7 +129,7 @@ def test_original_format_passes_through_untouched(
     _set_metadata(authenticated_client, item_id)
 
     resp = _batch_download(
-        authenticated_client, item_id, {'format': 'original'}
+        authenticated_client, item_id, {'image': {'format': 'original'}}
     )
     assert resp.status_code == 200, resp.text
     # The stored upload had no EXIF; embedding must not have added any.

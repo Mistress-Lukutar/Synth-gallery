@@ -7,8 +7,10 @@ Version: v2.1.0
 '''
 import asyncio
 import json
+import tempfile
 import urllib.parse
 import uuid
+from pathlib import Path
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -37,6 +39,14 @@ from app.infrastructure.services.image_conversion import (
     convert_image,
     format_extension,
     needs_conversion,
+)
+from app.infrastructure.services.media_converter import (
+    ContentKind,
+    MediaConversionError,
+    catalog_payload,
+    classify_content,
+    convert_media_file,
+    format_option,
 )
 from app.infrastructure.services.metadata_embed import EmbeddableMetadata
 from app.infrastructure.services.media import get_media_type
@@ -435,16 +445,16 @@ async def copy_item(item_id: str, data: ItemCopyInput, request: Request):
 # Batch Download
 # =============================================================================
 
-class BatchDownloadOptions(BaseModel):
+class ImageDownloadOptions(BaseModel):
     """Image conversion options from the download modal."""
 
     format: str = "original"
     jpeg_quality: int = Field(default=90, ge=1, le=100)
     webp_quality: int = Field(default=90, ge=1, le=100)
     webp_lossless: bool = False
+    jxl_quality: int = Field(default=100, ge=1, le=100)  # 100 = lossless
     jxl_effort: int = Field(default=7, ge=1, le=9)
     png_optimize: bool = True
-    embed_metadata: bool = True
 
     @field_validator("format")
     @classmethod
@@ -457,10 +467,109 @@ class BatchDownloadOptions(BaseModel):
         return value
 
 
+class VideoDownloadOptions(BaseModel):
+    """Video conversion options (re-encode through ffmpeg)."""
+
+    format: str = "original"  # original | mp4 | webm
+    quality: int = Field(default=23, ge=0, le=51)  # CRF
+    scale: str = "original"  # original | 1080 | 720 | 480
+
+    @field_validator("format")
+    @classmethod
+    def _validate_format(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in ("original", "mp4", "webm"):
+            raise ValueError("format must be one of: original, mp4, webm")
+        return value
+
+    @field_validator("scale")
+    @classmethod
+    def _validate_scale(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in ("original", "1080", "720", "480"):
+            raise ValueError("scale must be one of: original, 1080, 720, 480")
+        return value
+
+
+class AudioDownloadOptions(BaseModel):
+    """Audio conversion options (re-encode through ffmpeg)."""
+
+    format: str = "original"  # original | mp3 | aac | opus | wav | flac
+    bitrate: int = Field(default=192, ge=32, le=320)  # kbps
+
+    @field_validator("format")
+    @classmethod
+    def _validate_format(cls, value: str) -> str:
+        value = value.strip().lower()
+        allowed = ("original", "mp3", "aac", "opus", "wav", "flac")
+        if value not in allowed:
+            raise ValueError(f"format must be one of: {', '.join(allowed)}")
+        return value
+
+
+class BatchDownloadOptions(BaseModel):
+    """Per-content-kind conversion options from the download modal."""
+
+    image: ImageDownloadOptions = ImageDownloadOptions()
+    video: VideoDownloadOptions = VideoDownloadOptions()
+    audio: AudioDownloadOptions = AudioDownloadOptions()
+    embed_metadata: bool = True
+
+
 class BatchDownloadInput(BaseModel):
     item_ids: list[str] = []
     album_ids: list[str] = []
     options: BatchDownloadOptions = BatchDownloadOptions()
+
+
+class DownloadKindsInput(BaseModel):
+    item_ids: list[str] = []
+    album_ids: list[str] = []
+
+
+@dataclass
+class DownloadConversion:
+    """Resolved per-kind conversion settings for one batch download."""
+
+    image: ConversionSettings
+    video_format: str = "original"
+    video_quality: int = 23
+    video_scale: str = "original"
+    audio_format: str = "original"
+    audio_bitrate: int = 192
+
+
+#: Archive filename suffix per video MIME (ffmpeg probes the content, the
+#: suffix only keeps the temp file recognisable).
+_VIDEO_TEMP_SUFFIX = {
+    "video/mp4": ".mp4",
+    "video/webm": ".webm",
+    "video/x-matroska": ".mkv",
+    "video/x-mkv": ".mkv",
+    "video/webp": ".webp",
+}
+
+
+def _conversion_from_options(options: BatchDownloadOptions) -> DownloadConversion:
+    """Map the request options onto the internal conversion bundle."""
+    img = options.image
+    return DownloadConversion(
+        image=ConversionSettings(
+            format=img.format,
+            jpeg_quality=img.jpeg_quality,
+            webp_quality=img.webp_quality,
+            webp_lossless=img.webp_lossless,
+            jxl_quality=None if img.jxl_quality >= 100 else img.jxl_quality,
+            jxl_effort=img.jxl_effort,
+            png_optimize=img.png_optimize,
+            embed_metadata=options.embed_metadata,
+        ),
+        video_format=options.video.format,
+        video_quality=options.video.quality,
+        video_scale=options.video.scale,
+        audio_format=options.audio.format,
+        audio_bitrate=options.audio.bitrate,
+    )
 
 
 @dataclass
@@ -473,6 +582,7 @@ class _DownloadEntry:
     owner_id: int
     content_type: str
     media_type: str    # 'image' | 'video'
+    kind: ContentKind = ContentKind.TEXT  # conversion kind (set on build)
     png_text_chunks: Optional[dict] = None  # DB metadata for embedding
     taken_at: Optional[str] = None          # capture date for embedding
 
@@ -524,7 +634,7 @@ def _with_extension(filename: str, extension: str) -> str:
 
 
 def _passthrough_filename(
-    title: str, content_type: str, conversion: ConversionSettings
+    title: str, content_type: str, image_settings: ConversionSettings
 ) -> str:
     """Align the extension of a passthrough download with the stored bytes.
 
@@ -535,7 +645,7 @@ def _passthrough_filename(
     jxl_ext = format_extension("jxl")
     if (
         content_type == "image/jxl"
-        and conversion.format in ("jxl", "original")
+        and image_settings.format in ("jxl", "original")
         and jxl_ext
     ):
         return _with_extension(title, jxl_ext)
@@ -563,6 +673,7 @@ def _entry_from_row(row, dir_name: str = "") -> _DownloadEntry:
         owner_id=row["user_id"],
         content_type=content_type,
         media_type=media_type,
+        kind=classify_content(content_type, media_type if row["media_type"] else None),
         png_text_chunks=_parse_metadata_chunks(row["png_text_chunks"]),
         taken_at=row["taken_at"],
     )
@@ -596,7 +707,7 @@ def _prepare_download_item(
     entry: _DownloadEntry,
     dek: bytes,
     storage,
-    conversion: ConversionSettings,
+    conversion: DownloadConversion,
 ) -> _PreparedDownload | None:
     """Download, decrypt and (when applicable) convert one item.
 
@@ -605,44 +716,108 @@ def _prepare_download_item(
 
     Returns:
         :class:`_PreparedDownload` holding the bytes to archive, or None
-        when the item must be streamed as-is (videos, notes, no-op
-        conversions).
+        when the item must be streamed as-is (no-op conversions, notes,
+        failed video/audio transcodes).
 
     Raises:
         Exception: download/decrypt failures propagate to the caller.
     """
-    if entry.media_type == "video" or not needs_conversion(
-        entry.content_type, conversion
-    ):
+    if entry.kind == ContentKind.IMAGE:
+        if not needs_conversion(entry.content_type, conversion.image):
+            return None
+        encrypted = asyncio.run(storage.download(entry.item_id, "uploads"))
+        plaintext = EncryptionService.decrypt_bytes(encrypted, dek)
+        metadata = EmbeddableMetadata(
+            chunks=entry.png_text_chunks, taken_at=entry.taken_at
+        )
+        try:
+            data, content_type, extension = convert_image(
+                plaintext, entry.content_type, conversion.image, metadata
+            )
+            return _PreparedDownload(data, content_type, extension)
+        except ImageConversionError as exc:
+            logger.warning(
+                "batch-download: conversion of %s to %s failed (%s); using original",
+                entry.item_id, conversion.image.format, exc,
+            )
+            return _PreparedDownload(plaintext, entry.content_type, None)
+
+    if entry.kind in (ContentKind.VIDEO, ContentKind.AUDIO):
+        return _prepare_av_transcode(entry, dek, storage, conversion)
+
+    return None  # notes: passthrough
+
+
+def _prepare_av_transcode(
+    entry: _DownloadEntry,
+    dek: bytes,
+    storage,
+    conversion: DownloadConversion,
+) -> _PreparedDownload | None:
+    """Transcode a video/audio item through ffmpeg via temp files.
+
+    The decrypted source is streamed to a temp file (large media never
+    fits in memory) and the converted bytes are read back. Any failure
+    falls back to None so the caller streams the untouched original.
+    """
+    if entry.kind == ContentKind.VIDEO:
+        target = conversion.video_format
+    else:
+        target = conversion.audio_format
+    if target == "original":
         return None
-    encrypted = asyncio.run(storage.download(entry.item_id, "uploads"))
-    plaintext = EncryptionService.decrypt_bytes(encrypted, dek)
-    metadata = EmbeddableMetadata(
-        chunks=entry.png_text_chunks, taken_at=entry.taken_at
+    option = format_option(entry.kind, target)
+    if option is None:
+        return None
+
+    suffix = (
+        _VIDEO_TEMP_SUFFIX.get(entry.content_type, ".mkv")
+        if entry.kind == ContentKind.VIDEO
+        else ".audio"
     )
-    try:
-        data, content_type, extension = convert_image(
-            plaintext, entry.content_type, conversion, metadata
+    with tempfile.TemporaryDirectory() as tmp:
+        in_path = Path(tmp) / f"input{suffix}"
+        out_path = Path(tmp) / f"output{option.extension}"
+        enc_reader = asyncio.run(storage.get_stream(entry.item_id, "uploads"))
+        try:
+            with in_path.open("wb") as out_file:
+                for chunk in EncryptionService.iter_decrypt(enc_reader, dek):
+                    out_file.write(chunk)
+        finally:
+            try:
+                enc_reader.close()
+            except Exception:  # noqa: BLE001 - best-effort close
+                pass
+        try:
+            convert_media_file(
+                entry.kind, in_path, out_path, target,
+                quality=conversion.video_quality,
+                scale=conversion.video_scale,
+                bitrate_kbps=conversion.audio_bitrate,
+            )
+        except MediaConversionError as exc:
+            logger.warning(
+                "batch-download: %s transcode of %s to %s failed (%s); using original",
+                entry.kind.value, entry.item_id, target, exc,
+            )
+            return None
+        return _PreparedDownload(
+            out_path.read_bytes(), option.content_type, option.extension
         )
-        return _PreparedDownload(data, content_type, extension)
-    except ImageConversionError as exc:
-        logger.warning(
-            "batch-download: conversion of %s to %s failed (%s); using original",
-            entry.item_id, conversion.format, exc,
-        )
-        return _PreparedDownload(plaintext, entry.content_type, None)
 
 
 def _download_filename(
     safe_title: str,
     entry: _DownloadEntry,
-    conversion: ConversionSettings,
+    conversion: DownloadConversion,
     extension: str | None,
 ) -> str:
     """Pick the archive/response filename for a prepared item."""
     if extension:
         return _with_extension(safe_title, extension)
-    return _passthrough_filename(safe_title, entry.content_type, conversion)
+    return _passthrough_filename(
+        safe_title, entry.content_type, conversion.image
+    )
 
 
 async def _single_file_response(
@@ -679,7 +854,7 @@ async def _single_file_response(
         )
 
     # Passthrough: stream the decrypted original.
-    filename = _passthrough_filename(filename, entry.content_type, conversion)
+    filename = _passthrough_filename(filename, entry.content_type, conversion.image)
     stream = await storage.get_stream(entry.item_id, "uploads")
 
     def _gen():
@@ -788,7 +963,7 @@ def _build_zip_stream(
 
             # Stream the decrypted original straight into the archive.
             filename = _passthrough_filename(
-                safe_title, entry.content_type, conversion
+                safe_title, entry.content_type, conversion.image
             )
             path = _unique_archive_path(
                 used_paths, _archive_path(entry.dir_name, filename)
@@ -810,86 +985,132 @@ def _build_zip_stream(
     yield from zip_stream.finalize()
 
 
+def _collect_download_entries(
+    db, perm_service, user_id: int, item_ids: list[str], album_ids: list[str], storage
+):
+    """Resolve requested item/album ids into permission-filtered entries.
+
+    Returns:
+        Tuple ``(entries, album_dirs, standalone_count)`` — the archive
+        plan shared by the download and the kind-summary endpoints.
+    """
+    entries: list[_DownloadEntry] = []
+    album_dirs: list[str] = []
+    standalone_count = 0
+
+    # Individual items.
+    for item_id in item_ids:
+        if not perm_service.can_access_item(item_id, user_id):
+            continue
+        item = db.execute(
+            """SELECT i.id, i.title, i.user_id,
+                      COALESCE(im.content_type, it.content_type) AS content_type,
+                      im.media_type,
+                      im.png_text_chunks,
+                      im.taken_at
+               FROM items i
+               LEFT JOIN item_media im ON im.item_id = i.id
+               LEFT JOIN item_texts it ON it.item_id = i.id
+               WHERE i.id = ?""",
+            (item_id,),
+        ).fetchone()
+        if item and storage.exists(item_id, "uploads"):
+            entries.append(_entry_from_row(item))
+            standalone_count += 1
+
+    # Albums: each album contributes a subfolder inside the archive.
+    for album_id in album_ids:
+        if not perm_service.can_access_album(album_id, user_id):
+            continue
+        album = db.execute(
+            "SELECT id, name FROM albums WHERE id = ?",
+            (album_id,),
+        ).fetchone()
+        if not album:
+            continue
+        album_items = db.execute(
+            """SELECT i.id, i.title, i.user_id,
+                      COALESCE(im.content_type, it.content_type) AS content_type,
+                      im.media_type,
+                      im.png_text_chunks,
+                      im.taken_at
+               FROM items i
+               JOIN album_items ai ON i.id = ai.item_id
+               LEFT JOIN item_media im ON im.item_id = i.id
+               LEFT JOIN item_texts it ON it.item_id = i.id
+               WHERE ai.album_id = ?
+               ORDER BY ai.position""",
+            (album_id,),
+        ).fetchall()
+        if not album_items:
+            continue
+        # NULL names (legacy rows) fall back to a per-album unique dir
+        # so several unnamed albums never merge into one subfolder.
+        dir_name = _sanitize_name(
+            album["name"], fallback=f"album-{str(album_id)[:8]}"
+        )
+        for item in album_items:
+            if storage.exists(item["id"], "uploads"):
+                entries.append(_entry_from_row(item, dir_name=dir_name))
+        album_dirs.append(dir_name)
+
+    return entries, album_dirs, standalone_count
+
+
+@router.post("/api/items/download-kinds")
+def download_kinds(data: DownloadKindsInput, request: Request):
+    """Summarize the selection by content kind for the download modal.
+
+    Albums are expanded server-side (the client only knows their ids),
+    so the modal can draw one conversion column per present kind. The
+    response also carries the per-kind format catalog the columns render.
+    """
+    user = require_user(request)
+    storage = get_storage()
+
+    db = create_connection()
+    try:
+        perm_service = get_permission_service(db)
+        entries, _, _ = _collect_download_entries(
+            db, perm_service, user["id"], data.item_ids, data.album_ids, storage
+        )
+        counts = {"image": 0, "video": 0, "audio": 0, "note": 0}
+        kind_keys = {
+            ContentKind.IMAGE: "image",
+            ContentKind.VIDEO: "video",
+            ContentKind.AUDIO: "audio",
+            ContentKind.TEXT: "note",
+        }
+        for entry in entries:
+            counts[kind_keys[entry.kind]] += 1
+        return {"kinds": counts, "formats": catalog_payload()}
+    finally:
+        db.close()
+
+
 @router.post("/api/items/batch-download")
 async def batch_download(data: BatchDownloadInput, request: Request):
-    """Download selected items and albums, optionally converting images.
+    """Download selected items and albums, converting per content kind.
 
     The archive is generated while it streams to the client (no
     server-side spool file): first bytes are sent as soon as the first
     item is ready, and items are prepared in parallel by a small worker
     pool. Standalone items land at the archive root and each album in a
-    subfolder named after the album. Images are converted to the requested
-    format (default ``original`` = as stored); videos always pass through
-    unchanged.
+    subfolder named after the album. Images convert through the image
+    pipeline, videos/audio re-encode through ffmpeg (default ``original``
+    = as stored, no re-encode); notes always pass through unchanged.
     """
     user = require_user(request)
     user_dek = dek_cache.get(user["id"])
     storage = get_storage()
-    conversion = ConversionSettings(**data.options.model_dump())
+    conversion = _conversion_from_options(data.options)
 
     db = create_connection()
     try:
         perm_service = get_permission_service(db)
-
-        entries: list[_DownloadEntry] = []
-        album_dirs: list[str] = []
-        standalone_count = 0
-
-        # Individual items.
-        for item_id in data.item_ids:
-            if not perm_service.can_access_item(item_id, user["id"]):
-                continue
-            item = db.execute(
-                """SELECT i.id, i.title, i.user_id,
-                          COALESCE(im.content_type, it.content_type) AS content_type,
-                          im.media_type,
-                          im.png_text_chunks,
-                          im.taken_at
-                   FROM items i
-                   LEFT JOIN item_media im ON im.item_id = i.id
-                   LEFT JOIN item_texts it ON it.item_id = i.id
-                   WHERE i.id = ?""",
-                (item_id,),
-            ).fetchone()
-            if item and storage.exists(item_id, "uploads"):
-                entries.append(_entry_from_row(item))
-                standalone_count += 1
-
-        # Albums: each album contributes a subfolder inside the archive.
-        for album_id in data.album_ids:
-            if not perm_service.can_access_album(album_id, user["id"]):
-                continue
-            album = db.execute(
-                "SELECT id, name FROM albums WHERE id = ?",
-                (album_id,),
-            ).fetchone()
-            if not album:
-                continue
-            album_items = db.execute(
-                """SELECT i.id, i.title, i.user_id,
-                          COALESCE(im.content_type, it.content_type) AS content_type,
-                          im.media_type,
-                          im.png_text_chunks,
-                          im.taken_at
-                   FROM items i
-                   JOIN album_items ai ON i.id = ai.item_id
-                   LEFT JOIN item_media im ON im.item_id = i.id
-                   LEFT JOIN item_texts it ON it.item_id = i.id
-                   WHERE ai.album_id = ?
-                   ORDER BY ai.position""",
-                (album_id,),
-            ).fetchall()
-            if not album_items:
-                continue
-            # NULL names (legacy rows) fall back to a per-album unique dir
-            # so several unnamed albums never merge into one subfolder.
-            dir_name = _sanitize_name(
-                album["name"], fallback=f"album-{str(album_id)[:8]}"
-            )
-            for item in album_items:
-                if storage.exists(item["id"], "uploads"):
-                    entries.append(_entry_from_row(item, dir_name=dir_name))
-            album_dirs.append(dir_name)
+        entries, album_dirs, standalone_count = _collect_download_entries(
+            db, perm_service, user["id"], data.item_ids, data.album_ids, storage
+        )
 
         if not entries:
             raise HTTPException(status_code=404, detail="No files to download")
