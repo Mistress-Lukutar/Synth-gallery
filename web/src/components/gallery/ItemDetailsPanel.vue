@@ -57,7 +57,7 @@ useBackStack(
 const item = ref<MetadataRecord | null>(null)
 const tags = ref<Tag[]>([])
 const suggestions = ref<Tag[]>([])
-const pngChunks = ref<Record<string, string>>({})
+const metadataChunks = ref<Record<string, string>>({})
 const editMode = ref(false)
 const draftTitle = ref('')
 const draftDescription = ref('')
@@ -72,7 +72,7 @@ const currentId = computed(() => lightbox.current?.id ?? null)
 
 // Metadata cards (legacy view mode): click-to-copy state and the drag guard.
 const metadataEntries = computed(() =>
-  Object.entries(pngChunks.value).map(([key, value]) => ({
+  Object.entries(metadataChunks.value).map(([key, value]) => ({
     key,
     value: formatMetadataValue(value),
   })),
@@ -127,7 +127,7 @@ async function load(): Promise<void> {
   item.value = details
   tags.value = tagData.tags ?? []
   suggestions.value = sugg.tags ?? []
-  pngChunks.value = details.png_text_chunks ?? {}
+  metadataChunks.value = details.png_text_chunks ?? {}
   draftTitle.value = details.title ?? ''
   draftDescription.value = details.description ?? ''
 }
@@ -374,14 +374,14 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="png-text-section">
+      <div class="metadata-cards-section">
         <div class="field-group">
           <label>Metadata</label>
-          <div class="png-text-grid" :class="{ hidden: !metadataEntries.length }">
+          <div class="metadata-grid" :class="{ hidden: !metadataEntries.length }">
             <div
               v-for="entry in metadataEntries"
               :key="entry.key"
-              class="png-text-card"
+              class="metadata-card"
               :class="{ copied: copiedKey === entry.key }"
               draggable="true"
               :data-key="entry.key"
@@ -391,16 +391,16 @@ onBeforeUnmount(() => {
               @dragend="onCardDragEnd"
               @click="onCardClick(entry)"
             >
-              <div class="png-text-card-header">
-                <span class="png-text-card-key">{{ entry.key }}</span>
-                <button class="png-text-card-copy" type="button" title="Copy value" tabindex="-1">
+              <div class="metadata-card-header">
+                <span class="metadata-card-key">{{ entry.key }}</span>
+                <button class="metadata-card-copy" type="button" title="Copy value" tabindex="-1">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12">
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
                   </svg>
                 </button>
               </div>
-              <div class="png-text-card-value">{{ entry.value }}</div>
+              <div class="metadata-card-value">{{ entry.value }}</div>
             </div>
           </div>
         </div>
