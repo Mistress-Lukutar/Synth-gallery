@@ -48,7 +48,25 @@ lives in `docs/vue3-architecture.md`.
 - **Design parity**: component DOM/class names mirror the legacy markup 1:1;
   the legacy stylesheet is carried over to `web/src/styles/app.css` (Vue-era
   additions live in clearly marked sections at its end), so the dark theme is
-  pixel-identical.
+  pixel-identical. One deliberate departure: the metadata cards use
+  `metadata-*` classes (`.metadata-card*`, `.metadata-grid`,
+  `.metadata-cards-section`, `.metadata-form-group`, `#metadata-modal`)
+  instead of the legacy `png-text-*` ones, because the blocks carry EXIF/JXL/
+  video metadata too — the API field keeps its historical `png_text_chunks`
+  name.
+- **Selection menu** (Vue port of gallery-selection.js): Delete removes
+  selected items and albums (`lib/selectionDelete.ts`; deleting an album
+  deletes every item inside it with their files — the confirm texts say so);
+  Move / Copy open `components/gallery/FolderPickerModal.vue` (owner folders
+  only, collapse state shared with the sidebar, no legacy "Root level" row)
+  and run items and albums in parallel (`lib/selectionTransfer.ts`);
+  Edit tags opens `components/gallery/BulkTagsModal.vue` (common tags +
+  bulk add/remove via `/api/items/tags/bulk`, unknown names created by
+  admins through `/api/tags/resolve`; the legacy chips widget was never
+  ported, so picking a suggestion applies immediately and Enter adds the
+  typed name). The details panel edits metadata blocks in edit mode
+  (`components/gallery/MetadataEditModal.vue`, helpers in
+  `lib/metadataCards.ts`; the PUT re-sends the whole `png_text_chunks` map).
 - **Back stack** (`lib/backStack.ts`, successor of the legacy
   BackButtonManager): a LIFO stack of open overlays (modals, lightbox + its
   details panel, album editor, sidebar drawer, AI panel + chat-list drawer)
