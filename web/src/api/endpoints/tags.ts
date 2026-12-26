@@ -36,3 +36,32 @@ export function resolveTags(
 ): Promise<{ results: ResolveResult[] }> {
   return apiSend('/api/tags/resolve', 'POST', { names, create_missing })
 }
+
+/** Tags present on every one of the items (GET /api/items/tags/common). */
+export function getCommonTags(itemIds: string[]): Promise<{ tags: Tag[] }> {
+  return apiGet(
+    `/api/items/tags/common?item_ids=${encodeURIComponent(itemIds.join(','))}`,
+  )
+}
+
+export interface BulkTagEditResult {
+  status: string
+  processed: number
+  /** Items the user has no edit permission for. */
+  skipped: number
+  added_total: number
+  removed_total: number
+}
+
+/** Add/remove tags on many items at once (POST /api/items/tags/bulk). */
+export function bulkEditTags(
+  itemIds: string[],
+  addTagIds: number[],
+  removeTagIds: number[],
+): Promise<BulkTagEditResult> {
+  return apiSend('/api/items/tags/bulk', 'POST', {
+    item_ids: itemIds,
+    add_tag_ids: addTagIds,
+    remove_tag_ids: removeTagIds,
+  })
+}

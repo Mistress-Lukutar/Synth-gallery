@@ -7,18 +7,22 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiSend } from '../api/client'
-import { deleteAlbum, getAlbum, type AlbumDetail } from '../api/endpoints/albums'
-import { getItemRecord } from '../api/endpoints/items'
+import { copyAlbum, deleteAlbum, getAlbum, moveAlbum, type AlbumDetail } from '../api/endpoints/albums'
+import { copyItem, getItemRecord, moveItem } from '../api/endpoints/items'
 import { searchItems, searchTags, type SearchResultCard } from '../api/endpoints/search'
 import type { AlbumCardItem, GalleryCard, Tag } from '../api/types'
 import { sortCardsByDate } from '../composables/useMasonry'
 import { useSwipe } from '../composables/useSwipe'
 import { applySuggestionToInput, parseSearchQuery } from '../lib/searchQuery'
 import { deleteSelection, deleteSelectionConfirmMessage } from '../lib/selectionDelete'
+import { transferSelection, type SelectionTransferAction } from '../lib/selectionTransfer'
+import { collectSelectedItemIds } from '../lib/bulkTags'
 import { isNarrowViewport, outsideRightZone } from '../lib/swipe'
 import { useGalleryNav } from '../composables/useGalleryNav'
 import AlbumModal from '../components/gallery/AlbumModal.vue'
+import BulkTagsModal from '../components/gallery/BulkTagsModal.vue'
 import DownloadModal from '../components/gallery/DownloadModal.vue'
+import FolderPickerModal from '../components/gallery/FolderPickerModal.vue'
 import FolderModal from '../components/gallery/FolderModal.vue'
 import FolderHeader from '../components/gallery/FolderHeader.vue'
 import Lightbox from '../components/gallery/Lightbox.vue'
@@ -98,6 +102,11 @@ const folderModal = ref<{
 } | null>(null)
 /** Share modal target folder (legacy #share-modal). */
 const shareFolder = ref<{ id: string; name: string } | null>(null)
+/** Selection move/copy destination picker state (legacy showFolderPicker). */
+const folderPicker = ref<SelectionTransferAction | null>(null)
+/** Selection bulk tag-editing modal state (legacy #bulk-tags-modal). */
+const bulkTagsItemIds = ref<string[]>([])
+const bulkTagsOpen = ref(false)
 let suggestTimer: ReturnType<typeof setTimeout> | undefined
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -413,6 +422,54 @@ async function deleteSelected(): Promise<void> {
   if (failed > 0) ui.showToast(`Delete completed with ${failed} failures`, true)
   if (gallery.folderId) await navigateTo(gallery.folderId, 'replace')
 }
+
+/** Selection menu Move/Copy: pick a destination first (legacy showFolderPicker). */
+function openTransferPicker(action: SelectionTransferAction): void {
+  // Nothing selected: legacy returned before opening the picker.
+  if (!gallery.selectedItems.size && !gallery.selectedAlbums.size) return
+  folderPicker.value = action
+}
+
+async function onPickerSelect(folderId: string): Promise<void> {
+  const action = folderPicker.value
+  folderPicker.value = null
+  if (!action) return
+  const itemIds = [...gallery.selectedItems]
+  const albumIds = [...gallery.selectedAlbums.keys()]
+  if (!itemIds.length && !albumIds.length) return
+  const { failed } = await transferSelection(action, itemIds, albumIds, folderId, {
+    moveItem,
+    moveAlbum,
+    copyItem,
+    copyAlbum,
+  })
+  gallery.clearSelection()
+  if (failed > 0) {
+    ui.showToast(`${action === 'copy' ? 'Copy' : 'Move'} completed with ${failed} failures`, true)
+  }
+  if (gallery.folderId) await navigateTo(gallery.folderId, 'replace')
+}
+
+/** Selection menu "Edit tags": bulk edit the selection's items (legacy openModal). */
+async function openBulkTags(): Promise<void> {
+  if (!gallery.selectedItems.size && !gallery.selectedAlbums.size) return
+  await loadAlbumMembers()
+  const ids = collectSelectedItemIds(
+    gallery.selectedItems,
+    gallery.selectedAlbums.keys(),
+    (albumId) => {
+      const card = displayedCards.value.find((c) => c.type === 'album' && c.id === albumId)
+      const matching = (card as SearchResultCard | undefined)?.matching_item_ids
+      return matching?.length ? matching : albumMembers.value[albumId]?.map((it) => it.id)
+    },
+  )
+  if (!ids.length) {
+    ui.showToast('No items to edit tags for', true)
+    return
+  }
+  bulkTagsItemIds.value = ids
+  bulkTagsOpen.value = true
+}
 </script>
 
 <template>
@@ -440,9 +497,9 @@ async function deleteSelected(): Promise<void> {
           @select-all="gallery.selectAllCards(displayedCards)"
           @deselect-all="gallery.clearSelection()"
           @download-selected="downloadOpen = true"
-          @move-selected="() => undefined"
-          @copy-selected="() => undefined"
-          @bulk-tags="() => undefined"
+          @move-selected="openTransferPicker('move')"
+          @copy-selected="openTransferPicker('copy')"
+          @bulk-tags="openBulkTags"
           @ask-ai="onAskAi"
           @delete-selected="deleteSelected"
           @pick-suggestion="onSuggestPick"
@@ -520,6 +577,19 @@ async function deleteSelected(): Promise<void> {
     :open="downloadOpen"
     :single-item-id="downloadSingleId"
     @close="closeDownloadModal"
+  />
+
+  <FolderPickerModal
+    :open="folderPicker !== null"
+    :title="folderPicker === 'copy' ? 'Copy to' : 'Move to'"
+    @select="onPickerSelect"
+    @close="folderPicker = null"
+  />
+
+  <BulkTagsModal
+    :open="bulkTagsOpen"
+    :item-ids="bulkTagsItemIds"
+    @close="bulkTagsOpen = false"
   />
 
   <AlbumModal

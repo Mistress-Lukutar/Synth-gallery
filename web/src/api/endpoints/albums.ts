@@ -42,6 +42,16 @@ export function deleteAlbum(albumId: string): Promise<{ status: string }> {
   return apiSend(`/api/albums/${albumId}`, 'DELETE')
 }
 
+/** Move an album (with its items) to another folder. */
+export function moveAlbum(albumId: string, folderId: string): Promise<{ status: string }> {
+  return apiSend(`/api/albums/${albumId}/move`, 'PUT', { folder_id: folderId })
+}
+
+/** Copy an album and all its items into another folder. */
+export function copyAlbum(albumId: string, folderId: string): Promise<{ status: string; album_id: string }> {
+  return apiSend(`/api/albums/${albumId}/copy`, 'POST', { folder_id: folderId })
+}
+
 export function addAlbumItems(albumId: string, itemIds: string[]): Promise<{ added: number }> {
   return apiSend(`/api/albums/${albumId}/items`, 'POST', { item_ids: itemIds })
 }
