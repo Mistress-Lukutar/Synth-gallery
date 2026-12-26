@@ -16,6 +16,7 @@ import type { Tag } from '../../api/types'
 import { useBackStack } from '../../composables/useBackStack'
 import { findTagByName, groupTagsByCategory } from '../../lib/bulkTags'
 import { useUiStore } from '../../stores/ui'
+import TagChip from '../common/TagChip.vue'
 
 const props = defineProps<{
   open: boolean
@@ -164,17 +165,16 @@ async function confirmInput(): Promise<void> {
           <div v-for="group in commonGroups" :key="group.name" class="tag-group">
             <div class="tag-group-header" :style="{ '--tag-color': group.color }">{{ group.name }}</div>
             <div class="tags-list">
-              <span
+              <TagChip
                 v-for="tag in group.tags"
                 :key="tag.id"
-                class="tag-chip"
-                :class="tag.is_partial ? 'tag-chip-implied' : 'tag-chip-editable'"
-                :style="{ '--tag-color': group.color }"
+                :design="tag.is_partial ? 'implied' : 'chip'"
+                :name="tag.name"
+                :color="group.color"
                 :title="tag.is_partial ? 'Present on some selected items' : undefined"
-              >
-                {{ tag.name }}
-                <button class="tag-remove" type="button" title="Remove" @click="removeTag(tag.id)">&times;</button>
-              </span>
+                removable
+                @remove="removeTag(tag.id)"
+              />
             </div>
           </div>
         </div>

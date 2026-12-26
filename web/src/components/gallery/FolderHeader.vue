@@ -9,6 +9,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import type { FolderInfo, Tag } from '../../api/types'
 import { useAuthStore } from '../../stores/auth'
 import { useGalleryStore, type SortMode } from '../../stores/gallery'
+import TagChip from '../common/TagChip.vue'
 
 const props = defineProps<{
   folder: FolderInfo | null
@@ -248,18 +249,16 @@ function tagColor(tag: Tag): string {
           @input="gallery.searchQuery = ($event.target as HTMLInputElement).value"
         />
         <div v-if="suggestions?.length" id="tag-suggestions" class="suggestions">
-          <div
+          <TagChip
             v-for="tag in suggestions"
             :key="tag.id"
-            class="suggestion-item"
-            :data-tag="tag.name"
-            :style="{ '--tag-color': tagColor(tag) }"
+            design="option"
+            :name="tag.name"
+            :color="tagColor(tag)"
+            :count="tag.count || 0"
+            clickable
             @click="emit('pick-suggestion', tag.name)"
-          >
-            <span class="tag-dot" :style="{ backgroundColor: tagColor(tag) }"></span>
-            <span>{{ tag.name }}</span>
-            <span class="tag-count">{{ tag.count || 0 }}</span>
-          </div>
+          />
         </div>
       </div>
     </div>

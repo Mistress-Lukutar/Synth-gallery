@@ -15,6 +15,7 @@ import { useTagsStore } from '../../stores/tags'
 import { useUiStore } from '../../stores/ui'
 import TagDetailPanel from './TagDetailPanel.vue'
 import TagsModals from './TagsModals.vue'
+import TagChip from '../common/TagChip.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -184,17 +185,18 @@ async function onTagCreated(tagId: number | undefined): Promise<void> {
                   {{ cat.name }}
                 </div>
                 <div class="tag-category-items">
-                  <div
+                  <TagChip
                     v-for="tag in tags.catState[cat.id]?.tags ?? []"
                     :key="tag.id"
-                    class="tag-list-item"
-                    :class="{ active: tag.id === tags.selectedTagId }"
-                    :style="{ '--tag-color': cat.color || '#888' }"
+                    design="tile"
+                    :name="tag.name"
+                    :color="cat.color || '#888'"
+                    :count="tag.usage_count || 0"
+                    :dot="false"
+                    :active="tag.id === tags.selectedTagId"
+                    clickable
                     @click="onSelectTag(tag.id)"
-                  >
-                    <span class="tag-name">{{ tag.name }}</span>
-                    <span class="tag-meta">{{ tag.usage_count || 0 }}</span>
-                  </div>
+                  />
                   <span
                     v-if="!(tags.catState[cat.id]?.tags.length)"
                     style="font-size: 0.75rem; color: var(--text-muted)"

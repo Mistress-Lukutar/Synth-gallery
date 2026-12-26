@@ -25,6 +25,7 @@ import {
 } from '../../lib/metadataCards'
 import { useLightboxStore } from '../../stores/lightbox'
 import { useUiStore } from '../../stores/ui'
+import TagChip from '../common/TagChip.vue'
 import { updateItemMetadata } from '../../api/endpoints/items'
 import MetadataEditModal from './MetadataEditModal.vue'
 
@@ -380,23 +381,25 @@ onBeforeUnmount(() => {
           <label>Tags</label>
           <div class="current-tags-section">
             <div id="current-tags-container" class="selected-tags-container">
-              <span v-if="!tags.length" class="no-tags-hint">No tags selected</span>
-              <span
+              <span v-if="!tags.length" class="no-tags-hint">
+                {{ editMode ? 'No tags selected. Search to add tags.' : 'No tags selected' }}
+              </span>
+              <TagChip
                 v-for="tag in tags"
                 :key="tag.id"
-                class="tag-chip"
-                :style="{ '--tag-color': tagColor(tag) }"
-              >
-                {{ tag.name }}
-                <button type="button" class="tag-chip-remove" @click="removeTag(tag.id)">
-                  &times;
-                </button>
-              </span>
+                :design="tag.is_explicit === false ? 'implied' : 'chip'"
+                :name="tag.name"
+                :color="tagColor(tag)"
+                :count="tag.is_explicit === false ? null : tag.usage_count || 0"
+                :title="tag.is_explicit === false ? 'Automatically added via implication' : undefined"
+                :removable="editMode && tag.is_explicit !== false"
+                @remove="removeTag(tag.id)"
+              />
             </div>
           </div>
         </div>
 
-        <div class="tag-search-container">
+        <div v-if="editMode" class="tag-search-container">
           <input
             v-model="tagQuery"
             type="text"
@@ -404,31 +407,29 @@ onBeforeUnmount(() => {
             placeholder="Add tags..."
           />
           <div v-if="tagMatches.length" class="suggestions">
-            <div
+            <TagChip
               v-for="tag in tagMatches"
               :key="tag.id"
-              class="suggestion-item"
-              :style="{ '--tag-color': tagColor(tag) }"
+              design="option"
+              :name="tag.name"
+              :color="tagColor(tag)"
+              :count="tag.count || tag.usage_count || 0"
+              clickable
               @click="pickTag(tag)"
-            >
-              <span class="tag-dot" :style="{ backgroundColor: tagColor(tag) }"></span>
-              <span>{{ tag.name }}</span>
-              <span class="tag-count">{{ tag.count || tag.usage_count || 0 }}</span>
-            </div>
+            />
           </div>
         </div>
 
-        <div v-if="suggestions.length" id="related-tags-container" class="related-tags-container">
-          <span
+        <div v-if="editMode && suggestions.length" id="related-tags-container" class="related-tags-container">
+          <TagChip
             v-for="tag in suggestions.slice(0, 8)"
             :key="tag.id"
-            class="tag-chip tag-chip-implied"
-            :style="{ '--tag-color': tagColor(tag) }"
+            design="implied"
+            :name="tag.name"
+            :color="tagColor(tag)"
             title="Suggested tag"
             @click="addTagById(tag.id)"
-          >
-            {{ tag.name }}
-          </span>
+          />
         </div>
       </div>
 
@@ -563,12 +564,11 @@ onBeforeUnmount(() => {
   border-color: var(--accent);
 }
 
-.tag-chip-remove {
-  background: none;
-  border: none;
-  color: inherit;
-  cursor: pointer;
-  padding: 0 0 0 0.25rem;
-  font-size: 1em;
+/* Current tags render as compact inline chips that wrap with a gap, like the
+   suggested chips — the global .selected-tags-container stacks them. */
+#current-tags-container {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 </style>

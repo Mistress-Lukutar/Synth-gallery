@@ -8,7 +8,7 @@ export async function getItemTags(itemId: string): Promise<{ tags: Tag[] }> {
     implied_tags?: Tag[]
     all_tags?: Tag[]
   }>(`/api/items/${itemId}/tags`)
-  return { tags: res.explicit_tags ?? [] }
+  return { tags: res.all_tags ?? [] }
 }
 
 export function addItemTag(itemId: string, tagId: number): Promise<unknown> {

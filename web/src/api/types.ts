@@ -30,6 +30,8 @@ export interface Tag {
   usage_count?: number
   count?: number
   category_color?: string | null
+  /** false for tags resolved through implications (never user-added). */
+  is_explicit?: boolean
   [key: string]: unknown
 }
 

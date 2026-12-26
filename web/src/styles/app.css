@@ -102,26 +102,8 @@ body {
     display: none;
 }
 
-.suggestion-item {
-    padding: 0.6rem 1rem;
-    cursor: pointer;
-    border-left: 3px solid transparent;
-    transition: all 0.15s;
-}
 
-.suggestion-item:hover {
-    background: var(--bg);
-    border-left-color: var(--tag-color);
-}
 
-.suggestion-item .tag-dot {
-    display: inline-block;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background-color: var(--tag-color, #6b7280);
-    margin-right: 0.5rem;
-}
 
 .active-tags {
     display: flex;
@@ -1123,23 +1105,7 @@ main {
     gap: 0.4rem;
 }
 
-.tag-remove {
-    background: none;
-    border: none;
-    color: var(--text-muted);
-    cursor: pointer;
-    font-size: 1rem;
-    line-height: 1;
-    padding: 0;
-    margin-left: 0.2rem;
-    opacity: 0.6;
-    transition: opacity 0.2s, color 0.2s;
-}
 
-.tag-remove:hover {
-    opacity: 1;
-    color: #ef4444;
-}
 
 .no-tags {
     color: var(--text-muted);
@@ -1147,12 +1113,6 @@ main {
     margin-bottom: 1rem;
 }
 
-.tag-actions {
-    display: flex;
-    gap: 0.5rem;
-    margin-top: 1rem;
-    flex-wrap: wrap;
-}
 
 .photo-actions {
     display: flex;
@@ -1713,22 +1673,7 @@ main {
     gap: 0.4rem;
 }
 
-.selected-tag {
-    --tag-color: #6b7280;
-    background: color-mix(in srgb, var(--tag-color) 25%, var(--bg-secondary));
-    border: 1px solid var(--tag-color);
-    color: var(--text);
-    padding: 0.25rem 0.6rem;
-    border-radius: 14px;
-    font-size: 0.8rem;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-}
 
-.selected-tag .tag-remove {
-    font-size: 0.9rem;
-}
 
 /* Preset tag states */
 .preset-tag.selected {
@@ -4512,48 +4457,15 @@ main {
 }
 
 /* Tag Chip */
-.tag-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 3px 10px 3px 8px;
-    background: color-mix(in srgb, var(--tag-color, #6b7280) 8%, transparent);
-    color: var(--tag-color, #6b7280);
-    border: 1px solid color-mix(in srgb, var(--tag-color, #6b7280) 40%, transparent);
-    border-radius: 4px;
-    font-size: 13px;
-    font-weight: 500;
-}
 
-.tag-chip::before {
-    content: '';
-    display: inline-block;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--tag-color, #6b7280);
-    flex-shrink: 0;
-}
 
-.tag-chip .tag-remove {
-    background: none;
-    border: none;
-    color: inherit;
-    cursor: pointer;
-    font-size: 16px;
-    line-height: 1;
-    padding: 0 2px;
-    opacity: 0.6;
-    transition: opacity 0.2s;
-}
 
-.tag-chip .tag-remove:hover {
-    opacity: 1;
-}
 
 /* Search */
 .tag-search-container {
     margin-bottom: 16px;
+    /* Anchor the absolutely-positioned .suggestions dropdown to the field. */
+    position: relative;
 }
 
 .tag-search-container input {
@@ -4766,19 +4678,8 @@ main {
     opacity: 0.7;
 }
 
-.tag-chip-editable {
-    cursor: default;
-}
 
-.tag-chip-implied {
-    opacity: 0.5;
-    font-style: italic;
-    font-size: 0.85em;
-    background: transparent;
-    border-style: dashed;
-}
 
-/* .tag-chip-implied::after removed — implied tags no longer show 'auto' label */
 
 /* Related Tags Container */
 .related-tags-container {
@@ -7300,46 +7201,6 @@ body.ai-chat-open.ai-chat-list-open .ai-chat-list {
     flex-wrap: wrap;
     gap: 0.375rem;
 }
-#tags-view .tag-list-item {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.375rem;
-    padding: 0.25rem 0.5rem;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    cursor: pointer;
-    font-size: 0.8125rem;
-    position: relative;
-    overflow: hidden;
-}
-#tags-view .tag-list-item::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: var(--tag-color);
-    opacity: 0;
-    transition: opacity .15s;
-    z-index: 0;
-}
-#tags-view .tag-list-item:hover::before {
-    opacity: 0.35;
-}
-#tags-view .tag-list-item:active::before,
-#tags-view .tag-list-item.active::before {
-    opacity: 0.2;
-}
-#tags-view .tag-list-item:hover {
-    border-color: var(--tag-color);
-}
-#tags-view .tag-list-item:active,
-#tags-view .tag-list-item.active {
-    border-color: var(--tag-color);
-}
-#tags-view .tag-list-item > * {
-    position: relative;
-    z-index: 1;
-}
 #tags-view .tag-category-header {
     display: flex;
     align-items: center;
@@ -7357,14 +7218,6 @@ body.ai-chat-open.ai-chat-list-open .ai-chat-list {
     border-radius: 50%;
     background: currentColor;
     display: inline-block;
-}
-#tags-view .tag-list-item .tag-name {
-    font-weight: 500;
-}
-#tags-view .tag-list-item .tag-meta {
-    font-size: 0.6875rem;
-    color: var(--text-muted);
-    white-space: nowrap;
 }
 
 /* Detail panel */
@@ -7389,10 +7242,6 @@ body.ai-chat-open.ai-chat-list-open .ai-chat-list {
     font-size: 1.125rem;
     flex: 1;
     margin: 0;
-}
-#tags-view .detail-header .tag-chip {
-    font-size: 0.75rem;
-    padding: 0.125rem 0.5rem;
 }
 #tags-view .detail-section {
     margin-bottom: 1.25rem;
@@ -7430,30 +7279,6 @@ body.ai-chat-open.ai-chat-list-open .ai-chat-list {
     display: flex;
     flex-wrap: wrap;
     gap: 0.375rem;
-}
-#tags-view .impl-list .tag-list-item {
-    cursor: default;
-}
-#tags-view .impl-list .tag-list-item .tag-actions {
-    display: inline-flex;
-    gap: 0.125rem;
-    margin-top: 0;
-}
-#tags-view .impl-list .tag-list-item .tag-actions button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    background: transparent;
-    border: none;
-    color: var(--text-muted);
-    cursor: pointer;
-    padding: 0.125rem;
-    border-radius: 3px;
-    line-height: 1;
-}
-#tags-view .impl-list .tag-list-item .tag-actions button:hover {
-    color: #ef4444;
-    background: rgba(239,68,68,0.1);
 }
 #tags-view .add-impl {
     display: flex;

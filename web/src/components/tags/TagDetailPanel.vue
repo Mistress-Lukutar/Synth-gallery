@@ -21,6 +21,7 @@ import { enhanceMarkdown, renderMarkdown } from '../../lib/markdown'
 import { parseTagLinkHref, parseTagPageHref, preprocessTagLinks } from '../../lib/tagLinks'
 import { useUiStore } from '../../stores/ui'
 import type { TagDetailBundle } from '../../stores/tags'
+import TagChip from '../common/TagChip.vue'
 
 const props = defineProps<{
   detail: TagDetailBundle | null
@@ -251,9 +252,11 @@ onBeforeUnmount(destroyDescEditor)
     <template v-else>
       <div class="detail-header">
         <h2>{{ tag?.name }}</h2>
-        <span class="tag-chip" :style="{ '--tag-color': tag?.category_color || '#888' }">
-          {{ tag?.category_name || 'General' }}
-        </span>
+        <TagChip
+          design="compact"
+          :name="tag?.category_name || 'General'"
+          :color="tag?.category_color || '#888'"
+        />
       </div>
 
       <div v-if="isAdmin" class="detail-section">
@@ -303,20 +306,18 @@ onBeforeUnmount(destroyDescEditor)
       <div class="detail-section">
         <h3>Implies ({{ implies.length }})</h3>
         <div class="impl-list">
-          <div
+          <TagChip
             v-for="t in implies"
             :key="t.id"
-            class="tag-list-item"
-            :style="{ '--tag-color': t.category_color || '#888' }"
+            design="tile"
+            :name="t.name"
+            :color="t.category_color || '#888'"
+            :dot="false"
+            :removable="isAdmin"
+            remove-icon="cross"
+            @remove="removeImp(tag!.id, t.id)"
             @click="emit('select', t.id)"
-          >
-            <span class="tag-name">{{ t.name }}</span>
-            <span v-if="isAdmin" class="tag-actions" @click.stop>
-              <button title="Remove implication" type="button" @click="removeImp(tag!.id, t.id)">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-              </button>
-            </span>
-          </div>
+          />
           <p v-if="!implies.length" style="font-size: 0.8125rem; color: var(--text-muted); margin: 0">
             No outgoing implications
           </p>
@@ -350,15 +351,15 @@ onBeforeUnmount(destroyDescEditor)
       <div class="detail-section">
         <h3>Implied By ({{ impliedBy.length }})</h3>
         <div class="impl-list">
-          <div
+          <TagChip
             v-for="t in impliedBy"
             :key="t.id"
-            class="tag-list-item"
-            :style="{ '--tag-color': t.category_color || '#888' }"
+            design="tile"
+            :name="t.name"
+            :color="t.category_color || '#888'"
+            :dot="false"
             @click="emit('select', t.id)"
-          >
-            <span class="tag-name">{{ t.name }}</span>
-          </div>
+          />
           <p v-if="!impliedBy.length" style="font-size: 0.8125rem; color: var(--text-muted); margin: 0">
             No incoming implications
           </p>
