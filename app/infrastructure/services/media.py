@@ -75,9 +75,7 @@ def create_thumbnail_file(
         if proc.returncode != 0:
             out_path.unlink(missing_ok=True)
             last_error = (proc.stderr or '')[-400:]
-            if 'Unknown encoder' in last_error:
-                continue  # try the next encoder
-            raise RuntimeError(f'ffmpeg thumbnail failed: {last_error}')
+            continue  # encoder missing or rejects this input: try the next one
         data = out_path.read_bytes()
         out_path.unlink(missing_ok=True)
         _thumb_encoder = encoder
