@@ -27,7 +27,10 @@ from app.logging_config import get_logger
 logger = get_logger(__name__)
 
 # Crypto constants.
-PBKDF2_ITERATIONS = 600_000  # OWASP recommendation.
+# OWASP recommendation. SYNTH_PBKDF2_ITERATIONS overrides it for tests only
+# (production keeps 600k); resolved once at import, so every derivation in a
+# process stays consistent.
+PBKDF2_ITERATIONS = int(os.environ.get('SYNTH_PBKDF2_ITERATIONS', 600_000))
 SALT_SIZE = 32               # 256 bits.
 DEK_SIZE = 32                # 256 bits for AES-256.
 NONCE_SIZE = 12              # 96 bits for GCM.

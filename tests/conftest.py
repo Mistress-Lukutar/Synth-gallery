@@ -60,6 +60,9 @@ os.environ["TAG_STATS_SCHEDULE"] = "disabled"
 os.environ["SYNTH_BASE_URL"] = ""
 os.environ["WEBAUTHN_RP_NAME"] = "Test Synth Gallery"
 os.environ["COOKIE_SECURE"] = "false"
+# PBKDF2 stays at 600k in production; tests drop the KEK-derivation cost
+# (set before any app.* import — encryption.py resolves it at import time).
+os.environ["SYNTH_PBKDF2_ITERATIONS"] = "1000"
 
 from app.config import SESSION_COOKIE, CSRF_COOKIE_NAME
 
@@ -139,9 +142,30 @@ def patched_config(isolated_environment: Dict):
     db_module.DATABASE_PATH = original
 
 
+@pytest.fixture(scope="session")
+def template_database() -> Path:
+    """Build the schema template once per session.
+
+    All Alembic migrations (+ the default admin seed) run a single time
+    here; every test then copies this file instead of replaying the whole
+    revision chain per test — that replay was the dominant suite cost.
+    """
+    import app.database as db_module
+
+    template = TEST_DATA_ROOT / "template.db"
+    if not template.exists():
+        original = db_module.DATABASE_PATH
+        db_module.DATABASE_PATH = str(template)
+        try:
+            init_db()
+        finally:
+            db_module.DATABASE_PATH = original
+    return template
+
+
 @pytest.fixture(scope="function")
-def fresh_database(patched_config: Dict):
-    """Initialize fresh database with schema for each test.
+def fresh_database(template_database: Path, patched_config: Dict):
+    """Provide a fresh per-test database seeded from the session template.
 
     IMPORTANT: This ensures each test starts with clean state.
     """
@@ -156,8 +180,9 @@ def fresh_database(patched_config: Dict):
             pass
         db_module._local.connection = None
 
-    # Initialize fresh schema
-    init_db()
+    # Fresh copy of the pre-migrated template (isolated state per test,
+    # no per-test migration replay).
+    shutil.copyfile(template_database, patched_config["db_path"])
 
     yield patched_config["db_path"]
 

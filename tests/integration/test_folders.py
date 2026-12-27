@@ -405,8 +405,14 @@ class TestFolderTreeItemCounts:
         self._insert_item(db_connection, "count-item-2", root, test_user["id"])
         self._insert_item(db_connection, "count-item-3", child, test_user["id"])
         self._insert_item(db_connection, "count-item-4", grandchild, test_user["id"])
-        # A note cover item never counts toward folder totals.
         self._insert_item(db_connection, "count-item-5", grandchild, test_user["id"])
+        # A real note item whose cover is count-item-5: the cover never
+        # counts toward folder totals, the note itself does.
+        db_connection.execute(
+            "INSERT INTO items (id, type, folder_id, user_id) "
+            "VALUES ('count-note-1', 'note', ?, ?)",
+            (grandchild, test_user["id"]),
+        )
         db_connection.execute(
             "INSERT INTO item_texts (item_id, content_type, encoding, "
             "char_count, line_count, cover_item_id) "
@@ -418,9 +424,9 @@ class TestFolderTreeItemCounts:
         assert response.status_code == 200
         by_id = {f["id"]: f for f in response.json()}
 
-        assert by_id[root]["item_count"] == 4   # 2 own + 1 child + 1 grandchild (cover excluded)
-        assert by_id[child]["item_count"] == 2  # 1 own + 1 grandchild
-        assert by_id[grandchild]["item_count"] == 1  # the cover item is excluded
+        assert by_id[root]["item_count"] == 5   # 2 own + 1 child + 2 grandchild (cover excluded)
+        assert by_id[child]["item_count"] == 3  # 1 own + 2 grandchild
+        assert by_id[grandchild]["item_count"] == 2  # item-4 + the note; the cover is excluded
 
     def test_shared_folder_sees_subtree_counts(
         self,

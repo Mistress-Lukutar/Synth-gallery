@@ -936,7 +936,12 @@ the backup/tag-stats schedulers via environment variables **before** any
 throwaway session temp directory, so tests never touch the real
 `gallery.db`, `uploads/`, `thumbnails/`, `fallbacks/` or `backups/`. Each
 test still gets a fresh per-test database file (`patched_config` /
-`fresh_database`).
+`fresh_database`), seeded by copying a session-scoped **template database**
+(`template_database`: all Alembic migrations + default admin run once per
+session instead of per test — the migration replay was the dominant suite
+cost). Tests also set `SYNTH_PBKDF2_ITERATIONS=1000` (production keeps
+600k; `encryption.py` resolves the override at import) to drop the
+per-login/per-admin KEK-derivation cost.
 
 The storage factory resolves its base path from `config.UPLOADS_DIR` at
 call time (`app/infrastructure/storage/factory.py`) — do not reintroduce
