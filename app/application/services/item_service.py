@@ -874,9 +874,21 @@ class ItemService:
             album_item_ids = self._get_album_item_ids(folder_id)
             items = [item for item in items if item['id'] not in album_item_ids]
 
+        # Batch hydration: one IN-query per detail table instead of a
+        # per-item lookup (the folder-content path used to issue 1-2
+        # queries per item plus one extra per note cover).
+        media_ids = [i['id'] for i in items if i['type'] == ItemType.MEDIA.value]
+        note_ids = [i['id'] for i in items if i['type'] == ItemType.NOTE.value]
+        media_by_id = self.media_repo.get_by_item_ids(media_ids)
+        text_by_id = self.text_repo.get_by_item_ids(note_ids)
+        cover_ids = [
+            t['cover_item_id'] for t in text_by_id.values() if t.get('cover_item_id')
+        ]
+        cover_media_by_id = self.media_repo.get_by_item_ids(cover_ids)
+
         for item in items:
             if item['type'] == ItemType.MEDIA.value:
-                media = self.media_repo.get_by_item_id(item['id'])
+                media = media_by_id.get(item['id'])
                 if media:
                     item.update({
                         'media_type': media.get('media_type'),
@@ -886,7 +898,7 @@ class ItemService:
                         'taken_at': media.get('taken_at'),
                     })
             elif item['type'] == ItemType.NOTE.value:
-                text = self.text_repo.get_by_item_id(item['id'])
+                text = text_by_id.get(item['id'])
                 if text:
                     item.update({
                         'content_type': text.get('content_type'),
@@ -899,9 +911,7 @@ class ItemService:
                     # The thumbnail endpoint serves the cover's JPEG, so the
                     # grid card needs the cover's thumbnail dimensions
                     if text.get('cover_item_id'):
-                        cover_media = self.media_repo.get_by_item_id(
-                            text['cover_item_id']
-                        )
+                        cover_media = cover_media_by_id.get(text['cover_item_id'])
                         if cover_media:
                             item['thumb_width'] = cover_media.get('thumb_width')
                             item['thumb_height'] = cover_media.get('thumb_height')

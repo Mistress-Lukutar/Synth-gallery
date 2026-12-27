@@ -32,8 +32,11 @@ export function useGalleryNav(deps: GalleryNavDeps = {}) {
     // unregister → whenSettled), and the target folder loads into view
     // instead of behind a drawer waiting for the fetch.
     ui.closeSidebar()
-    await gallery.loadContent(folderId)
+    // Highlight the target folder before the fetch resolves: the click
+    // gets immediate feedback in the tree while the grid keeps the old
+    // folder until the content lands.
     folders.setActive(folderId)
+    await gallery.loadContent(folderId)
     const query = { folder_id: String(folderId) }
     if (mode === 'push') await router.push({ path: '/', query })
     else await router.replace({ path: '/', query })

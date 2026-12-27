@@ -16,7 +16,6 @@ from app.infrastructure.repositories import (
     FolderRepository,
     ItemRepository,
     ItemMediaRepository,
-    AlbumRepository,
 )
 
 router = APIRouter()
@@ -52,8 +51,6 @@ def get_folder_content_api(
             permission_repository=perm_service.perm_repo,
             user_repository=user_repo
         )
-        album_repo = AlbumRepository(db)
-
         if not perm_service.can_access(folder_id, user["id"]):
             raise HTTPException(status_code=403, detail="Access denied")
 
@@ -75,25 +72,18 @@ def get_folder_content_api(
         folder_contents = folder_service.get_folder_contents(folder_id, user["id"])
 
         # Add albums (dedicated albums table; not an items.type yet).
+        # The albums query already carries the member count and the cover
+        # (explicit cover, else the first member by position), so the old
+        # per-album member fetch — whose only other job was a cover
+        # fallback that could never fire (members carried no thumbnail
+        # flag) — is gone.
         for album in folder_contents["albums"]:
-            # Get item count from album_items table
-            album_items = album_repo.get_items(album["id"])
-            item_count = len(album_items)
-
-            # Find cover - first image item with thumbnail
-            cover_item_id = album.get("cover_item_id")
-            if not cover_item_id and album_items:
-                for ai in album_items:
-                    if ai.get("has_thumbnail"):
-                        cover_item_id = ai["item_id"]
-                        break
-
             items.append({
                 "type": "album",
                 "id": album["id"],
                 "name": album["name"],
-                "item_count": item_count,
-                "cover_item_id": cover_item_id,
+                "item_count": album.get("item_count", 0),
+                "cover_item_id": album.get("cover_item_id"),
                 "cover_thumb_width": album.get("cover_thumb_width"),
                 "cover_thumb_height": album.get("cover_thumb_height"),
                 "uploaded_at": album.get("max_uploaded_at"),

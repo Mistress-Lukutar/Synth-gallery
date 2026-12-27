@@ -17,6 +17,10 @@ from .base import Repository
 
 logger = get_logger(__name__)
 
+# IN-list chunk size for batch lookups (keeps placeholders well under
+# SQLite's variable limit even for very large folders).
+_IN_CHUNK = 500
+
 
 class ItemMediaRepository(Repository):
     """Repository for media items (photos and videos).
@@ -94,7 +98,37 @@ class ItemMediaRepository(Repository):
             except json.JSONDecodeError:
                 media['png_text_chunks'] = None
         return media
-    
+
+    def get_by_item_ids(self, item_ids: list[str]) -> Dict[str, Dict]:
+        """Batch hydration lookup: item_id -> gallery detail row.
+
+        Listing paths (folder content) replace the per-item
+        ``get_by_item_id`` N+1 with one IN-query per chunk. Only the
+        gallery hydration columns are selected — ``png_text_chunks``
+        is skipped because its JSON decode is pure overhead here.
+
+        Args:
+            item_ids: Item UUIDs (empty list answers an empty map)
+
+        Returns:
+            Map of item_id to media detail dict
+        """
+        result: Dict[str, Dict] = {}
+        ids = list(item_ids)
+        for start in range(0, len(ids), _IN_CHUNK):
+            chunk = ids[start:start + _IN_CHUNK]
+            placeholders = ','.join('?' * len(chunk))
+            cursor = self._execute(
+                f"""SELECT item_id, media_type, content_type,
+                           thumb_width, thumb_height, taken_at
+                    FROM item_media
+                    WHERE item_id IN ({placeholders})""",
+                tuple(chunk),
+            )
+            for row in cursor.fetchall():
+                result[row['item_id']] = dict(row)
+        return result
+
     def update(self, item_id: str, **kwargs) -> bool:
         """Update media details.
         

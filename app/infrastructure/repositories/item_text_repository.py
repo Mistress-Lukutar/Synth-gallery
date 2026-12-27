@@ -9,6 +9,10 @@ from typing import Dict, Optional
 
 from .base import Repository
 
+# IN-list chunk size for batch lookups (keeps placeholders well under
+# SQLite's variable limit even for very large folders).
+_IN_CHUNK = 500
+
 
 class ItemTextRepository(Repository):
     """Repository for text-note item detail records."""
@@ -56,6 +60,34 @@ class ItemTextRepository(Repository):
             (item_id,),
         )
         return self._row_to_dict(cursor.fetchone())
+
+    def get_by_item_ids(self, item_ids: list[str]) -> Dict[str, Dict]:
+        """Batch hydration lookup: item_id -> note detail row.
+
+        Listing paths replace the per-item ``get_by_item_id`` N+1 with
+        one IN-query per chunk (gallery hydration columns only).
+
+        Args:
+            item_ids: Note item UUIDs (empty list answers an empty map)
+
+        Returns:
+            Map of item_id to note detail dict
+        """
+        result: Dict[str, Dict] = {}
+        ids = list(item_ids)
+        for start in range(0, len(ids), _IN_CHUNK):
+            chunk = ids[start:start + _IN_CHUNK]
+            placeholders = ','.join('?' * len(chunk))
+            cursor = self._execute(
+                f"""SELECT item_id, content_type, original_name, encoding,
+                           char_count, line_count, cover_item_id
+                    FROM item_texts
+                    WHERE item_id IN ({placeholders})""",
+                tuple(chunk),
+            )
+            for row in cursor.fetchall():
+                result[row['item_id']] = dict(row)
+        return result
 
     def update_stats(self, item_id: str, char_count: int, line_count: int) -> None:
         """Update content counters after a note content edit.
