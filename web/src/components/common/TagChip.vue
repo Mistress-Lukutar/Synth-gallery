@@ -139,6 +139,13 @@ const emit = defineEmits<{ click: []; remove: [] }>()
   border-style: dashed;
 }
 
+/* Clickable suggested chips light up on hover like the explicit ones. */
+.tag-chip-implied.clickable:hover {
+  opacity: 1;
+  border-style: solid;
+  background: color-mix(in srgb, var(--tag-color, #6b7280) 16%, transparent);
+}
+
 /* Small chip (tag detail header). */
 .tag-chip-compact {
   font-size: 0.75rem;

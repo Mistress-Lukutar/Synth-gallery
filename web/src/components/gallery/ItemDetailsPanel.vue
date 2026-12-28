@@ -4,7 +4,7 @@
  * title/description (EasyMDE in edit mode), tag chips with add/remove and
  * PMI suggestions, metadata grid and detail rows.
  */
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import EasyMDE from 'easymde'
 import 'easymde/dist/easymde.min.css'
 import { apiGet, apiSend } from '../../api/client'
@@ -290,8 +290,11 @@ async function removeTag(tagId: number): Promise<void> {
 
 // Tag autocomplete: search the dictionary while typing.
 let searchTimer: ReturnType<typeof setTimeout> | undefined
+const tagSuggestIndex = ref(-1)
+const suggestList = ref<HTMLElement | null>(null)
 watch(tagQuery, (query) => {
   clearTimeout(searchTimer)
+  tagSuggestIndex.value = -1
   if (!query.trim()) {
     tagMatches.value = []
     return
@@ -303,9 +306,37 @@ watch(tagQuery, (query) => {
   }, 200)
 })
 
+/** Keep the keyboard-highlighted option inside the scrollable dropdown. */
+function scrollSuggestIntoView(): void {
+  nextTick(() => {
+    const el = suggestList.value?.children[tagSuggestIndex.value] as HTMLElement | undefined
+    el?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+// Arrow keys walk the dropdown, Enter applies the highlighted tag — or the
+// first match when the query was typed without any arrow press.
+function onTagSearchKeydown(event: KeyboardEvent): void {
+  if (!tagMatches.value.length) return
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    tagSuggestIndex.value = Math.min(tagSuggestIndex.value + 1, tagMatches.value.length - 1)
+    scrollSuggestIntoView()
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    tagSuggestIndex.value = Math.max(tagSuggestIndex.value - 1, 0)
+    scrollSuggestIntoView()
+  } else if (event.key === 'Enter') {
+    event.preventDefault()
+    const idx = tagSuggestIndex.value >= 0 ? tagSuggestIndex.value : 0
+    void pickTag(tagMatches.value[idx])
+  }
+}
+
 async function pickTag(tag: Tag): Promise<void> {
   tagQuery.value = ''
   tagMatches.value = []
+  tagSuggestIndex.value = -1
   await addTagById(tag.id)
 }
 
@@ -435,11 +466,13 @@ onBeforeUnmount(() => {
             type="text"
             class="tag-add-input"
             placeholder="Add tags..."
+            @keydown="onTagSearchKeydown"
           />
-          <div v-if="tagMatches.length" class="suggestions">
+          <div v-if="tagMatches.length" ref="suggestList" class="suggestions">
             <TagChip
-              v-for="tag in tagMatches"
+              v-for="(tag, i) in tagMatches"
               :key="tag.id"
+              :class="{ 'tag-suggest-active': i === tagSuggestIndex }"
               design="option"
               :name="tag.name"
               :color="tagColor(tag)"
@@ -458,6 +491,7 @@ onBeforeUnmount(() => {
             :name="tag.name"
             :color="tagColor(tag)"
             title="Suggested tag"
+            clickable
             @click="addTagById(tag.id)"
           />
         </div>
@@ -600,5 +634,20 @@ onBeforeUnmount(() => {
   flex-direction: row;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* Suggested chips wrap in a row with the same gap as the current-tag group —
+   the global .related-tags-container only carries the top margin. */
+#related-tags-container {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Keyboard-highlighted search option mirrors the hover state. */
+.suggestions :deep(.tag-suggest-active) {
+  background: var(--bg);
+  border-left-color: var(--tag-color);
 }
 </style>
