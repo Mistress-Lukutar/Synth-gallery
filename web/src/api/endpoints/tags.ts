@@ -8,7 +8,13 @@ export async function getItemTags(itemId: string): Promise<{ tags: Tag[] }> {
     implied_tags?: Tag[]
     all_tags?: Tag[]
   }>(`/api/items/${itemId}/tags`)
-  return { tags: res.all_tags ?? [] }
+  // SQLite serialises is_explicit as 0/1, not booleans — normalise so chip
+  // consumers can branch on it (implied = dashed chip, never removable).
+  const tags: Tag[] = (res.all_tags ?? []).map((t) => ({
+    ...t,
+    is_explicit: Number(t.is_explicit ?? 1) !== 0,
+  }))
+  return { tags }
 }
 
 export function addItemTag(itemId: string, tagId: number): Promise<unknown> {
