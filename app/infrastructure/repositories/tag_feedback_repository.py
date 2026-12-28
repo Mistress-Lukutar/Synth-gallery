@@ -2,8 +2,8 @@
 File:   tag_feedback_repository.py
 Brief:  Tag suggestion feedback repository - user accept/reject tracking.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2026-12-28
+Version: v2.2.0
 '''
 from typing import List, Dict, Tuple, Optional
 
@@ -113,3 +113,42 @@ class TagFeedbackRepository(Repository):
             elif row["outcome"] == "rejected":
                 rejects = row["cnt"]
         return accepts, rejects
+
+    def get_stats_for_tags_batch(self, suggested_tag_ids: List[int],
+                                 current_tag_ids: List[int]) -> Dict[int, Tuple[int, int]]:
+        """Batched get_stats_for_tags — one grouped query instead of N.
+
+        Returns (accepts, rejects) per suggested tag; tags without matching
+        feedback rows come back as (0, 0).
+        """
+        result: Dict[int, Tuple[int, int]] = {tid: (0, 0) for tid in suggested_tag_ids}
+        if not suggested_tag_ids:
+            return result
+        if not current_tag_ids:
+            # Same fallback as the single version: ignore context filtering.
+            for tid in suggested_tag_ids:
+                result[tid] = self.get_stats(tid)
+            return result
+
+        id_placeholders = ','.join('?' * len(suggested_tag_ids))
+        # context_tag_ids is JSON array string; use LIKE for loose matching
+        likes = [f'%"{tid}"%' for tid in current_tag_ids]
+        like_placeholders = ' OR '.join(['context_tag_ids LIKE ?'] * len(likes))
+        cursor = self._execute(
+            f"""
+            SELECT suggested_tag_id, outcome, COUNT(*) as cnt
+            FROM tag_suggestion_feedback
+            WHERE suggested_tag_id IN ({id_placeholders})
+              AND ({like_placeholders})
+            GROUP BY suggested_tag_id, outcome
+            """,
+            (*suggested_tag_ids, *likes)
+        )
+        for row in cursor.fetchall():
+            tid = row["suggested_tag_id"]
+            accepts, rejects = result[tid]
+            if row["outcome"] == "accepted":
+                result[tid] = (row["cnt"], rejects)
+            elif row["outcome"] == "rejected":
+                result[tid] = (accepts, row["cnt"])
+        return result

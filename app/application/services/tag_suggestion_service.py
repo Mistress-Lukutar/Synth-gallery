@@ -2,11 +2,11 @@
 File:   tag_suggestion_service.py
 Brief:  Tag suggestion service - related tags and contextual recommendations.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2026-12-28
+Version: v2.2.1
 '''
 import math
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Tuple
 
 from ...infrastructure.repositories import (
     TagCooccurrenceRepository,
@@ -48,12 +48,10 @@ class TagSuggestionService:
         all_tag_ids = list(set(current_tag_ids + [c["id"] for c in candidates]))
         usage_counts = self.cooccurrence.get_usage_counts(all_tag_ids)
 
-        # Preload joint counts for all (selected, candidate) pairs
-        joint_counts = {}
-        for tid in current_tag_ids:
-            related_ids = [c["id"] for c in candidates]
-            jc = self.cooccurrence.get_joint_counts(tid, related_ids)
-            joint_counts[tid] = jc
+        # Preload joint counts for all (selected, candidate) pairs — one
+        # grouped query instead of one per selected tag.
+        related_ids = [c["id"] for c in candidates]
+        joint_counts = self.cooccurrence.get_joint_counts_batch(current_tag_ids, related_ids)
 
         # Preload mutex info
         mutex_map = {}
@@ -63,12 +61,12 @@ class TagSuggestionService:
                 pair = tuple(sorted([e["tag_a_id"], e["tag_b_id"]]))
                 mutex_map[pair] = abs(e["phi"])
 
-        # Preload feedback stats
-        feedback_stats = {}
+        # Preload feedback stats — one grouped query instead of one per candidate
+        feedback_stats: Dict[int, Tuple[int, int]] = {}
         if self.feedback is not None:
-            for c in candidates:
-                accepts, rejects = self.feedback.get_stats_for_tags(c["id"], current_tag_ids)
-                feedback_stats[c["id"]] = (accepts, rejects)
+            feedback_stats = self.feedback.get_stats_for_tags_batch(
+                [c["id"] for c in candidates], current_tag_ids
+            )
 
         scored = []
         for cand in candidates:

@@ -2,8 +2,8 @@
 File:   tag_cooccurrence_repository.py
 Brief:  Tag co-occurrence repository - statistical relatedness for suggestions.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2026-12-28
+Version: v2.2.0
 '''
 import math
 from typing import List, Dict, Optional, Tuple
@@ -94,6 +94,36 @@ class TagCooccurrenceRepository(Repository):
         for row in cursor.fetchall():
             other = row["tag_b_id"] if row["tag_a_id"] == tag_id else row["tag_a_id"]
             result[other] = row["count"]
+        return result
+
+    def get_joint_counts_batch(self, tag_ids: List[int],
+                               related_ids: List[int]) -> Dict[int, Dict[int, int]]:
+        """Joint counts for several tags in ONE query (batched get_joint_counts).
+
+        Returns {tag_id: {related_id: count}}; tags without rows map to {}.
+        """
+        result: Dict[int, Dict[int, int]] = {tid: {} for tid in tag_ids}
+        if not tag_ids or not related_ids:
+            return result
+
+        id_placeholders = ','.join('?' * len(tag_ids))
+        rel_placeholders = ','.join('?' * len(related_ids))
+        cursor = self._execute(
+            f"""
+            SELECT tag_a_id, tag_b_id, count
+            FROM tag_cooccurrence
+            WHERE (tag_a_id IN ({id_placeholders}) AND tag_b_id IN ({rel_placeholders}))
+               OR (tag_b_id IN ({id_placeholders}) AND tag_a_id IN ({rel_placeholders}))
+            """,
+            (*tag_ids, *related_ids, *tag_ids, *related_ids)
+        )
+        tag_set = set(tag_ids)
+        for row in cursor.fetchall():
+            a, b, cnt = row["tag_a_id"], row["tag_b_id"], row["count"]
+            if a in tag_set:
+                result[a][b] = cnt
+            if b in tag_set:
+                result[b][a] = cnt
         return result
 
     def get_pmi(self, tag_a: int, tag_b: int) -> float:
