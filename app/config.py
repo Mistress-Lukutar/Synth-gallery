@@ -2,7 +2,7 @@
 File:   config.py
 Brief:  Application configuration and constants.
 Author: Mistress-Lukutar
-Date:   2026-12-24
+Date:   2026-12-28
 Version: v2.1.1
 '''
 
@@ -125,8 +125,16 @@ BACKUP_ENCRYPTION_KEY = os.environ.get("SYNTH_BACKUP_KEY", "")
 TAG_STATS_SCHEDULE = os.environ.get("TAG_STATS_SCHEDULE", "weekly")  # daily, weekly, or disabled
 TAG_STATS_HOUR = int(os.environ.get("TAG_STATS_HOUR", "3"))
 
-# External host configuration (for generating shareable links)
-EXTERNAL_HOST = os.environ.get("SYNTH_EXTERNAL_HOST", "").strip("/")
+# External host configuration (for generating shareable links). Accepts a
+# bare host or a full origin ("https://host"); the scheme is stripped because
+# the frontend prepends https:// itself — keeping it produced
+# "https://https://host/..." in copied share links.
+_external_host = os.environ.get("SYNTH_EXTERNAL_HOST", "").strip()
+for _scheme in ("https://", "http://"):
+    if _external_host.lower().startswith(_scheme):
+        _external_host = _external_host[len(_scheme):]
+        break
+EXTERNAL_HOST = _external_host.strip("/")
 
 # WebAuthn configuration
 WEBAUTHN_RP_NAME = os.environ.get("WEBAUTHN_RP_NAME", "Synth Gallery")
