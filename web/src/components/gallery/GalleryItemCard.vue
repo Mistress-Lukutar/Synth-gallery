@@ -84,6 +84,14 @@ function onImgLoad(event: Event): void {
 function onImgError(): void {
   imgFailed.value = true
 }
+
+// Legacy: a card whose thumbnail failed (403 / locked shared content) never
+// opens — handleImageError marked it `data-access="denied"` and the click
+// handlers bailed out.
+function onCardClick(): void {
+  if (imgFailed.value) return
+  emit('open', props.card)
+}
 </script>
 
 <template>
@@ -93,12 +101,13 @@ function onImgError(): void {
       'album-item': isAlbum,
       'note-item': isNote,
       selected: selected,
+      'has-error': imgFailed,
     }"
     :data-item-id="card.type === 'item' ? card.id : undefined"
     :data-album-id="isAlbum ? card.id : undefined"
     data-item-type="item"
     :data-media-type="isAlbum ? undefined : (card as ItemCardItem).media_type"
-    @click="emit('open', card)"
+    @click="onCardClick"
   >
     <div class="gallery-link" :style="{ aspectRatio: `${aspect.width} / ${aspect.height}` }">
       <template v-if="isAlbum">
@@ -107,7 +116,20 @@ function onImgError(): void {
             class="gallery-placeholder"
             :class="{ 'gallery-placeholder-error': imgFailed }"
             v-show="!imgLoaded"
-          ></div>
+          >
+            <template v-if="imgFailed">
+              <svg
+                class="error-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+              >
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
+              <span class="error-text">Access denied</span>
+            </template>
+          </div>
           <img
             :data-item-id="albumCard.cover_item_id"
             :alt="albumCard.name"
