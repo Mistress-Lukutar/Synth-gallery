@@ -12,6 +12,7 @@ import {
   addItemTag,
   getItemTagSuggestions,
   getItemTags,
+  normalizeItemTags,
   removeItemTag,
 } from '../../api/endpoints/tags'
 import type { Tag } from '../../api/types'
@@ -184,10 +185,11 @@ async function load(): Promise<void> {
   dragJustStarted = false
   clearTimeout(copiedTimer)
   copiedKey.value = null
-  const [details, tagData, sugg] = await Promise.all([
+  // Suggestions are edit-mode-only UI — they load lazily on enterEditMode
+  // instead of adding a third request to every panel open.
+  const [details, tagData] = await Promise.all([
     apiGet<MetadataRecord>(`/api/items/${id}/metadata`),
     getItemTags(id),
-    getItemTagSuggestions(id),
   ])
   // A newer navigation may have started while we were in flight; only the
   // latest generation may write into the panel.
@@ -195,11 +197,20 @@ async function load(): Promise<void> {
   item.value = details
   // Read-only items must never sit in edit mode (legacy itemCanEdit gating).
   if (details.can_edit === false) exitEditMode(false)
-  tags.value = tagData.tags ?? []
-  suggestions.value = sugg.tags ?? []
+  tags.value = tagData.tags
   metadataChunks.value = details.png_text_chunks ?? {}
   draftTitle.value = details.title ?? ''
   draftDescription.value = details.description ?? ''
+}
+
+/** PMI suggestions — only rendered while the panel is in edit mode. */
+async function loadSuggestions(): Promise<void> {
+  const id = currentId.value
+  if (!id) return
+  const gen = loadGen
+  const sugg = await getItemTagSuggestions(id)
+  if (gen !== loadGen) return
+  suggestions.value = sugg.tags ?? []
 }
 
 // Load only while the panel is actually open: fast lightbox navigation must
@@ -220,6 +231,8 @@ watch(
 
 function enterEditMode(): void {
   editMode.value = true
+  // Suggestions render only in edit mode — fetch them here, not on open.
+  void loadSuggestions()
   // EasyMDE mounts on the description textarea once rendered.
   setTimeout(() => {
     if (descriptionTextarea.value && !editor) {
@@ -258,16 +271,21 @@ async function saveDetails(): Promise<void> {
   }
 }
 
+// The mutation responses already carry the refreshed tag set (explicit +
+// implied), so a tag click is one request, not mutation + full panel reload.
+// Suggestions only need a refetch while edit mode shows them.
 async function addTagById(tagId: number): Promise<void> {
   if (!currentId.value) return
-  await addItemTag(currentId.value, tagId)
-  await load()
+  const res = await addItemTag(currentId.value, tagId)
+  tags.value = normalizeItemTags(res.tags?.all_tags)
+  if (editMode.value) void loadSuggestions()
 }
 
 async function removeTag(tagId: number): Promise<void> {
   if (!currentId.value) return
-  await removeItemTag(currentId.value, tagId)
-  await load()
+  const res = await removeItemTag(currentId.value, tagId)
+  tags.value = normalizeItemTags(res.tags?.all_tags)
+  if (editMode.value) void loadSuggestions()
 }
 
 // Tag autocomplete: search the dictionary while typing.

@@ -63,12 +63,22 @@ export const useFoldersStore = defineStore('folders', () => {
     }
   }
 
+  // Optimistic: the tree updates on click, the server round-trip runs in
+  // the background and a failure rolls the node back (server stays truth).
   async function toggleCollapse(folderId: string): Promise<void> {
-    const { collapsed: isCollapsed } = await toggleFolderCollapse(folderId)
+    const wasCollapsed = collapsed.value.has(folderId)
     const next = new Set(collapsed.value)
-    if (isCollapsed) next.add(folderId)
-    else next.delete(folderId)
+    if (wasCollapsed) next.delete(folderId)
+    else next.add(folderId)
     collapsed.value = next
+    try {
+      await toggleFolderCollapse(folderId)
+    } catch {
+      const revert = new Set(collapsed.value)
+      if (wasCollapsed) revert.add(folderId)
+      else revert.delete(folderId)
+      collapsed.value = revert
+    }
   }
 
   function setActive(folderId: string | null): void {

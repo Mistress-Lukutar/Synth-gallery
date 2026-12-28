@@ -2,26 +2,42 @@
 import { apiGet, apiSend } from '../client'
 import type { Tag } from '../types'
 
-export async function getItemTags(itemId: string): Promise<{ tags: Tag[] }> {
-  const res = await apiGet<{
-    explicit_tags?: Tag[]
-    implied_tags?: Tag[]
-    all_tags?: Tag[]
-  }>(`/api/items/${itemId}/tags`)
-  // SQLite serialises is_explicit as 0/1, not booleans — normalise so chip
-  // consumers can branch on it (implied = dashed chip, never removable).
-  const tags: Tag[] = (res.all_tags ?? []).map((t) => ({
+/** Tags payload of GET /api/items/{id}/tags and of the add/remove mutations. */
+export interface ItemTagsPayload {
+  explicit_tags?: Tag[]
+  implied_tags?: Tag[]
+  all_tags?: Tag[]
+}
+
+/**
+ * SQLite serialises is_explicit as 0/1, not booleans — normalise so chip
+ * consumers can branch on it (implied = dashed chip, never removable).
+ */
+export function normalizeItemTags(raw: Tag[] | undefined): Tag[] {
+  return (raw ?? []).map((t) => ({
     ...t,
     is_explicit: Number(t.is_explicit ?? 1) !== 0,
   }))
-  return { tags }
 }
 
-export function addItemTag(itemId: string, tagId: number): Promise<unknown> {
+export async function getItemTags(itemId: string): Promise<{ tags: Tag[] }> {
+  const res = await apiGet<ItemTagsPayload>(`/api/items/${itemId}/tags`)
+  return { tags: normalizeItemTags(res.all_tags) }
+}
+
+/** Result of POST/DELETE item-tag mutations — carries the refreshed tag set. */
+export interface ItemTagMutationResult {
+  status: string
+  added?: number[]
+  removed?: number[]
+  tags: ItemTagsPayload
+}
+
+export function addItemTag(itemId: string, tagId: number): Promise<ItemTagMutationResult> {
   return apiSend(`/api/items/${itemId}/tags`, 'POST', { tag_id: tagId })
 }
 
-export function removeItemTag(itemId: string, tagId: number): Promise<unknown> {
+export function removeItemTag(itemId: string, tagId: number): Promise<ItemTagMutationResult> {
   return apiSend(`/api/items/${itemId}/tags/${tagId}`, 'DELETE')
 }
 
