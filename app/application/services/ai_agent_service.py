@@ -2,8 +2,8 @@
 File:   ai_agent_service.py
 Brief:  AI agent service - CRUD, validation and built-in seeding.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2027-01-01
+Version: v2.2.0
 
 Agents are per-user rows in ``ai_agents``: a system prompt plus an
 explicit tool allow-list. Three built-in agents (Tagger, Librarian,
@@ -67,8 +67,10 @@ metadata (character name, series, style), inspect the results with get_item \
 and reuse the established vocabulary. get_tag_suggestions gives statistical \
 hints based on what the user tagged before.
 - Verify all candidate tags for an item with a single get_tag_info call, \
-passing every name in `names` at once; use list_tags only to discover tags \
-by substring or category. NEVER create new tags: if a fitting tag does not \
+passing every name in `names` at once; use list_tags to discover tags by \
+substring or category (sort=implications lists the most general tags first) \
+and list_child_tags to narrow a general tag down to the tags implying it. \
+NEVER create new tags: if a fitting tag does not \
 exist, skip it and report the missing tags to the user at the end of your \
 answer. When a tag's meaning is unclear, check its booru entry first with \
 fetch_url (for example https://danbooru.donmai.us/wiki_pages/<tag>.json) \
@@ -133,6 +135,8 @@ BUILTIN_AGENTS: List[dict] = [
             "get_tag_suggestions",
             "record_tag_feedback",
             "list_tags",
+            "list_child_tags",
+            "random_tags",
             "get_tag_info",
             "view_images",
             "add_item_tags",
@@ -159,6 +163,8 @@ BUILTIN_AGENTS: List[dict] = [
             "get_item_metadata",
             "read_note",
             "list_tags",
+            "list_child_tags",
+            "random_tags",
             "get_tag_info",
             "get_tag_suggestions",
             "audit_library",
@@ -182,6 +188,8 @@ BUILTIN_AGENTS: List[dict] = [
             "get_item",
             "get_item_metadata",
             "list_tags",
+            "list_child_tags",
+            "random_tags",
             "get_tag_info",
             "get_tag_suggestions",
             "record_tag_feedback",

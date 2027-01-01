@@ -2,8 +2,8 @@
 File:   ai_chat_service.py
 Brief:  AI chat orchestrator - turns stored chat into LLM calls and back.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2027-01-01
+Version: v2.2.0
 
 The service owns the tool-execution loop: it replays stored messages as
 provider-agnostic LLM turns, streams the model's answer to the route as
@@ -661,6 +661,23 @@ class AiChatService:
                 "the user instead of creating it - you have no tag "
                 "creation tool. Implications resolve automatically - "
                 "never add implied tags yourself."
+            )
+        if has("list_child_tags") or has("random_tags"):
+            browsing = [
+                name for name in ("list_tags", "list_child_tags", "random_tags")
+                if has(name)
+            ]
+            lines.append(
+                "- Tag browsing: " + ", ".join(browsing) + " page with "
+                "offset/limit (echo next_offset, up to 500 tags per page) "
+                "and take sort - usage, name or implications (fewest parent "
+                "tags first = most general concepts first)."
+                + (" list_child_tags lists the tags implying a given one "
+                   "(its children in the implication tree)."
+                   if has("list_child_tags") else "")
+                + (" random_tags draws a reproducible sample - echo its "
+                   "seed with next_offset to page through the same sample."
+                   if has("random_tags") else "")
             )
         if has("set_tag_descriptions"):
             lines.append(
@@ -1509,7 +1526,9 @@ class AiChatService:
                     content = f"internal error while running tool {call.name}"
                     is_error = True
 
-            content = self._truncate(content)
+            content = self._truncate(
+                content, tool.result_limit if tool is not None else None
+            )
             self.chat_repo.add_message(conversation_id, "tool", [{
                 "type": "tool_result",
                 "call_id": call.call_id,
@@ -1528,9 +1547,14 @@ class AiChatService:
         return
 
     @staticmethod
-    def _truncate(content: str) -> str:
-        if len(content) > AiChatService.TOOL_RESULT_LIMIT:
-            return content[: AiChatService.TOOL_RESULT_LIMIT] + "…truncated"
+    def _truncate(content: str, tool_limit: Optional[int] = None) -> str:
+        """Cut one tool result to its cap (ToolDef.result_limit floors the
+        global TOOL_RESULT_LIMIT for tools built for big pages)."""
+        cap = AiChatService.TOOL_RESULT_LIMIT
+        if tool_limit is not None and tool_limit > cap:
+            cap = tool_limit
+        if len(content) > cap:
+            return content[:cap] + "…truncated"
         return content
 
     def _item_titles(self, item_ids: List[str]) -> List[dict]:

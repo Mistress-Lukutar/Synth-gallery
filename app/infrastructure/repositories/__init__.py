@@ -2,8 +2,8 @@
 File:   __init__.py
 Brief:  Repository package init - exports all repository classes.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2027-01-01
+Version: v2.2.0
 
 Repositories abstract database operations.
 Each entity has its own repository.
@@ -26,7 +26,7 @@ from .item_repository import AUDIT_CHECKS, ItemRepository
 from .item_media_repository import ItemMediaRepository
 from .item_text_repository import ItemTextRepository
 from .album_repository import AlbumRepository
-from .tags_repository import TagsRepository
+from .tags_repository import TAG_SORT_ORDERS, TAG_SORT_USAGE, TagsRepository
 from .tag_implication_repository import TagImplicationRepository
 from .tag_cooccurrence_repository import TagCooccurrenceRepository
 from .tag_mutex_repository import TagMutexRepository
@@ -49,6 +49,8 @@ __all__ = [
     "ItemMediaRepository",
     "ItemTextRepository",
     "AlbumRepository",
+    "TAG_SORT_ORDERS",
+    "TAG_SORT_USAGE",
     "TagsRepository",
     "TagImplicationRepository",
     "TagCooccurrenceRepository",

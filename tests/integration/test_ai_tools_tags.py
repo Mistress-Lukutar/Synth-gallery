@@ -2,19 +2,20 @@
 File:   test_ai_tools_tags.py
 Brief:  Integration tests for the AI chat tag tools.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2027-01-01
+Version: v2.2.0
 
 Tool-level tests (no LLM involved): executors are called directly with a
 ``ToolContext``, mirroring test_ai_tools_files.py. Covers the batch
-get_tag_info (bulk resolve + implications) and the list_tags browse tool
-with its category filter.
+get_tag_info (bulk resolve + implications), the paged/sorted tag browse
+tools (list_tags, list_child_tags, random_tags) and the tag mutations.
 '''
 import json
 
 import pytest
 from fastapi import HTTPException
 
+from app.application.services.ai_chat_service import AiChatService
 from app.application.services.ai_tools import (
     TOOL_REGISTRY,
     ToolContext,
@@ -159,9 +160,297 @@ def test_list_tags_orders_by_usage(db_connection, test_user, tag_ids):
         "dragon", "canine", "red_fox",
     ]
     assert result["total"] == 3
+    assert result["offset"] == 0
+    assert "next_offset" not in result
     fox = next(t for t in result["tags"] if t["name"] == "red_fox")
     assert fox["usage_count"] == 0
-    assert fox["description"] == "a fox with red fur"
+    # A finder list: descriptions are get_tag_info's job, never listed here.
+    assert "description" not in fox
+    assert set(fox) == {"id", "name", "category", "usage_count"}
+
+
+def test_list_tags_pages_results(db_connection, test_user, tag_ids):
+    first = _call("list_tags", {"limit": 2}, test_user["id"])
+    assert len(first["tags"]) == 2
+    assert first["total"] == 3
+    assert first["offset"] == 0
+    assert first["next_offset"] == 2
+    assert "next_offset" in first["note"]
+
+    last = _call("list_tags", {"limit": 2, "offset": 2}, test_user["id"])
+    assert len(last["tags"]) == 1
+    assert "next_offset" not in last
+
+    # Pages tile the result set without overlaps or gaps.
+    names = [t["name"] for t in first["tags"] + last["tags"]]
+    assert sorted(names) == ["canine", "dragon", "red_fox"]
+
+    beyond = _call("list_tags", {"limit": 2, "offset": 9}, test_user["id"])
+    assert beyond["tags"] == []
+    assert beyond["total"] == 3
+    assert "next_offset" not in beyond
+
+
+def test_list_tags_sorts_by_name(db_connection, test_user, tag_ids):
+    result = _call("list_tags", {"sort": "name"}, test_user["id"])
+    assert [t["name"] for t in result["tags"]] == ["canine", "dragon", "red_fox"]
+    # The filter and the sort compose: substring first, then the order.
+    result = _call(
+        "list_tags", {"query": "o", "sort": "name"}, test_user["id"]
+    )
+    assert [t["name"] for t in result["tags"]] == ["dragon", "red_fox"]
+
+
+def test_list_tags_rejects_unknown_sort(db_connection, test_user, tag_ids):
+    with pytest.raises(ToolError) as excinfo:
+        _call("list_tags", {"sort": "random"}, test_user["id"])
+    assert "usage" in str(excinfo.value) and "implications" in str(excinfo.value)
+
+
+def test_list_tags_limit_caps_at_500(db_connection, test_user):
+    tool = TOOL_REGISTRY["list_tags"]
+    assert tool.parameters_json_schema["properties"]["limit"]["maximum"] == 500
+    assert tool.result_limit > 500 * 80  # a full page of rows, never cut
+
+
+def test_list_tags_full_page_survives_truncation(db_connection, test_user, categories):
+    """500 compact rows run to ~36k chars - past the global TOOL_RESULT_LIMIT
+    (16k), which would cut the JSON mid-page. The tag lists declare a higher
+    per-result cap so the page the model asked for arrives whole."""
+    db_connection.executemany(
+        "INSERT INTO tags (name, category_id, description) VALUES (?, ?, ?)",
+        [(f"tag_with_a_rather_long_name_{i:04d}", 1, "d" * 40) for i in range(600)],
+    )
+    db_connection.commit()
+
+    tool = TOOL_REGISTRY["list_tags"]
+    raw = tool.executor({"limit": 10_000}, ToolContext(user_id=test_user["id"]))
+    result = json.loads(raw)
+    assert len(result["tags"]) == 500  # the model's ask is clamped, not lost
+    assert result["total"] == 600
+    assert result["next_offset"] == 500
+    assert len(raw) > AiChatService.TOOL_RESULT_LIMIT
+
+    # The global cap alone would have truncated it; the tool's floor keeps it.
+    assert AiChatService._truncate(raw).endswith("…truncated")
+    assert AiChatService._truncate(raw, tool.result_limit) == raw
+    # A floor below the global cap never lowers it.
+    assert AiChatService._truncate("x" * 10, 5) == "x" * 10
+
+
+@pytest.fixture(scope="function")
+def tree_ids(db_connection, categories, test_user) -> dict:
+    """A small implication tree; an edge points from the specific to the
+    general tag (dog -> canine -> animal).
+
+        animal <- canine <- dog <- shiba_inu
+        animal <- feline <- cat
+        canine <- corgi -> dog        (a diamond: corgi is 2 below animal)
+
+    feline carries one usage so usage order and name order differ at level 1.
+    """
+    repo = TagsRepository(db_connection)
+    ids = {
+        name: repo.create(name, 1)
+        for name in ("animal", "canine", "feline", "dog", "cat",
+                     "shiba_inu", "corgi")
+    }
+    impl = TagImplicationRepository(db_connection)
+    for child, parent in (
+        ("canine", "animal"), ("feline", "animal"),
+        ("dog", "canine"), ("cat", "feline"), ("shiba_inu", "dog"),
+        ("corgi", "canine"), ("corgi", "dog"),
+    ):
+        impl.create(ids[child], ids[parent])
+    item_id = ItemRepository(db_connection).create(
+        item_type="media",
+        folder_id=FolderRepository(db_connection).create("Tree", test_user["id"]),
+        user_id=test_user["id"],
+        title="cat.jpg",
+    )
+    db_connection.execute(
+        "INSERT INTO item_tags (item_id, tag_id, is_explicit) VALUES (?, ?, 1)",
+        (item_id, ids["feline"]),
+    )
+    db_connection.commit()
+    return ids
+
+
+def test_list_tags_sorts_by_implications(db_connection, test_user, tree_ids):
+    """Fewest parents (transitively implied tags) first: the most general
+    concepts lead, the most specific trail; ties fall back to usage, name."""
+    result = _call("list_tags", {"sort": "implications"}, test_user["id"])
+    assert [t["name"] for t in result["tags"]] == [
+        # 0 parents            1 parent (feline used once, so first)
+        "animal",             "feline", "canine",
+        # 2 parents            3 parents
+        "cat", "dog",         "corgi", "shiba_inu",
+    ]
+
+
+# ============================================================================
+# list_child_tags (children by implications)
+# ============================================================================
+
+def test_list_child_tags_direct_children(db_connection, test_user, tree_ids):
+    result = _call("list_child_tags", {"tag": "Animal"}, test_user["id"])
+    assert result["parent"] == "animal"
+    assert [t["name"] for t in result["tags"]] == ["feline", "canine"]
+    assert result["total"] == 2
+    # Depth is constant for a direct-children listing, so it is not repeated.
+    assert all("depth" not in t for t in result["tags"])
+    assert set(result["tags"][0]) == {"id", "name", "category", "usage_count"}
+
+    result = _call("list_child_tags", {"tag": "canine"}, test_user["id"])
+    assert [t["name"] for t in result["tags"]] == ["corgi", "dog"]
+
+
+def test_list_child_tags_descends_with_depth(db_connection, test_user, tree_ids):
+    result = _call(
+        "list_child_tags", {"tag": "animal", "depth": 5}, test_user["id"]
+    )
+    # Direct children first, then grandchildren, ...; corgi is reachable at
+    # depth 2 (via canine) and 3 (via dog) and is listed once, at its
+    # shortest distance.
+    assert [(t["name"], t["depth"]) for t in result["tags"]] == [
+        ("feline", 1), ("canine", 1),
+        ("cat", 2), ("corgi", 2), ("dog", 2),
+        ("shiba_inu", 3),
+    ]
+    assert result["total"] == 6
+
+    shallow = _call("list_child_tags", {"tag": "animal", "depth": 2}, test_user["id"])
+    assert [t["name"] for t in shallow["tags"]] == [
+        "feline", "canine", "cat", "corgi", "dog",
+    ]
+    assert shallow["total"] == 5
+
+
+def test_list_child_tags_sorts_within_depth(db_connection, test_user, tree_ids):
+    # Level 2 of the tree: cat and dog have 2 parents each, corgi has 3 - the
+    # implications order pushes the most specific one to the back.
+    result = _call(
+        "list_child_tags", {"tag": "animal", "depth": 2, "sort": "implications"},
+        test_user["id"],
+    )
+    assert [t["name"] for t in result["tags"]] == [
+        "feline", "canine", "cat", "dog", "corgi",
+    ]
+
+    # Name order is independent of usage: canine before feline.
+    result = _call(
+        "list_child_tags", {"tag": "animal", "sort": "name"}, test_user["id"]
+    )
+    assert [t["name"] for t in result["tags"]] == ["canine", "feline"]
+
+
+def test_list_child_tags_pages_results(db_connection, test_user, tree_ids):
+    first = _call(
+        "list_child_tags", {"tag": "animal", "depth": 5, "limit": 4},
+        test_user["id"],
+    )
+    assert len(first["tags"]) == 4
+    assert first["total"] == 6
+    assert first["next_offset"] == 4
+
+    last = _call(
+        "list_child_tags", {"tag": "animal", "depth": 5, "limit": 4, "offset": 4},
+        test_user["id"],
+    )
+    # ...so page two is the rest of level 2 plus level 3.
+    assert [t["name"] for t in last["tags"]] == ["dog", "shiba_inu"]
+    assert "next_offset" not in last
+
+
+def test_list_child_tags_validates_arguments(db_connection, test_user, tree_ids):
+    with pytest.raises(ToolError) as excinfo:
+        _call("list_child_tags", {"tag": "ghost_tag"}, test_user["id"])
+    assert "unknown tag" in str(excinfo.value)
+    with pytest.raises(ToolError):
+        _call("list_child_tags", {}, test_user["id"])
+    with pytest.raises(ToolError):
+        _call("list_child_tags", {"tag": "animal", "sort": "bogus"}, test_user["id"])
+
+    tool = TOOL_REGISTRY["list_child_tags"]
+    assert tool.category == "tags"
+    assert tool.confirmation == "none"
+    assert tool.parameters_json_schema["properties"]["limit"]["maximum"] == 500
+
+
+# ============================================================================
+# random_tags (seeded sample)
+# ============================================================================
+
+def test_random_tags_seed_replays_the_sample(db_connection, test_user, tree_ids):
+    first = _call("random_tags", {"count": 4, "seed": 7}, test_user["id"])
+    again = _call("random_tags", {"count": 4, "seed": 7}, test_user["id"])
+    assert [t["name"] for t in first["tags"]] == [t["name"] for t in again["tags"]]
+    assert first["seed"] == 7
+    assert first["total"] == 4
+    assert first["pool_total"] == 7
+    assert "next_offset" not in first
+
+    # Another seed is another draw (order included).
+    other = _call("random_tags", {"count": 7, "seed": 8}, test_user["id"])
+    full = _call("random_tags", {"count": 7, "seed": 7}, test_user["id"])
+    assert [t["name"] for t in other["tags"]] != [t["name"] for t in full["tags"]]
+    assert sorted(t["name"] for t in other["tags"]) == sorted(
+        t["name"] for t in full["tags"]
+    )
+
+
+def test_random_tags_without_seed_draws_fresh(db_connection, test_user, tree_ids):
+    result = _call("random_tags", {"count": 3}, test_user["id"])
+    assert len(result["tags"]) == 3
+    assert isinstance(result["seed"], int)
+    # The echoed seed replays exactly this draw.
+    replay = _call(
+        "random_tags", {"count": 3, "seed": result["seed"]}, test_user["id"]
+    )
+    assert [t["name"] for t in replay["tags"]] == [t["name"] for t in result["tags"]]
+
+
+def test_random_tags_scopes_to_category(db_connection, test_user, tag_ids):
+    result = _call(
+        "random_tags", {"category": "Species", "count": 5, "seed": 1}, test_user["id"]
+    )
+    assert [t["name"] for t in result["tags"]] == ["dragon"]
+    assert result["total"] == 1
+    assert result["pool_total"] == 1
+
+    with pytest.raises(ToolError):
+        _call("random_tags", {"category": "nope"}, test_user["id"])
+
+
+def test_random_tags_pages_the_same_sample(db_connection, test_user, tree_ids):
+    whole = _call("random_tags", {"count": 6, "seed": 3}, test_user["id"])
+    pages = []
+    offset = 0
+    while True:
+        page = _call(
+            "random_tags", {"count": 6, "seed": 3, "limit": 2, "offset": offset},
+            test_user["id"],
+        )
+        pages.extend(page["tags"])
+        assert page["total"] == 6
+        if "next_offset" not in page:
+            break
+        assert "seed" in page["note"]
+        offset = page["next_offset"]
+
+    assert [t["name"] for t in pages] == [t["name"] for t in whole["tags"]]
+
+
+def test_random_tags_empty_pool(db_connection, test_user, categories):
+    db_connection.execute(
+        "INSERT INTO tag_categories (id, slug, name, color, sort_order) "
+        "VALUES (3, 'empty', 'Empty', '#000000', 3)"
+    )
+    db_connection.commit()
+    result = _call("random_tags", {"category": "empty", "seed": 1}, test_user["id"])
+    assert result["tags"] == []
+    assert result["total"] == 0
+    assert result["pool_total"] == 0
 
 
 def test_list_tags_substring_filter(db_connection, test_user, tag_ids):

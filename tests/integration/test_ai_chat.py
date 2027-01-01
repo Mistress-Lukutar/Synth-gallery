@@ -2,8 +2,8 @@
 File:   test_ai_chat.py
 Brief:  Integration tests for the built-in AI chat orchestrator.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2027-01-01
+Version: v2.2.0
 
 Covers the chat repository, the streamed turn pipeline (plain answers,
 tool flows, vision approval/denial, iteration cap) and the /api/ai/chat
@@ -1274,6 +1274,7 @@ def test_tool_registry_has_expected_tools():
     expected = {
         "search_items", "list_folder", "get_item", "get_item_metadata",
         "grep_library", "read_note", "list_tags",
+        "list_child_tags", "random_tags",
         "get_tag_info", "list_folders", "list_albums", "list_album_items",
         "get_tag_suggestions", "record_tag_feedback",
         "audit_library", "add_item_tags", "remove_item_tags", "create_tags",
@@ -1287,6 +1288,22 @@ def test_tool_registry_has_expected_tools():
         "edit_memory", "delete_memory_section", "set_memory_summary",
     }
     assert set(TOOL_REGISTRY) == expected
+
+
+def test_system_prompt_names_only_the_allowed_tag_browsers():
+    """The tag-browsing hint lists the browser tools the agent may call and
+    never one that is filtered out."""
+    every = AiChatService._build_system_prompt(None, None)
+    assert "list_tags" in every
+    assert "list_child_tags" in every and "random_tags" in every
+
+    restricted = AiChatService._build_system_prompt(None, {"list_tags", "get_item"})
+    assert "list_child_tags" not in restricted
+    assert "random_tags" not in restricted
+
+    sampler_only = AiChatService._build_system_prompt(None, {"random_tags"})
+    assert "random_tags" in sampler_only
+    assert "list_child_tags" not in sampler_only
 
 
 def test_view_images_tool_rejects_notes(db_connection, test_user):

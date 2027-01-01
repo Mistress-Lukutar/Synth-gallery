@@ -2,12 +2,52 @@
 File:   tags_repository.py
 Brief:  Tags repository - flat tag management with implication support.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2027-01-01
+Version: v2.2.0
 '''
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Tuple
 
 from .base import Repository
+
+# Sort orders accepted by the tag listings. 'implications' is a generality
+# ranking: every tag a tag transitively implies is one of its parents, so the
+# fewer parents a tag has the more general the concept it names - those come
+# first.
+TAG_SORT_USAGE = "usage"
+TAG_SORT_NAME = "name"
+TAG_SORT_IMPLICATIONS = "implications"
+TAG_SORT_ORDERS = (TAG_SORT_USAGE, TAG_SORT_NAME, TAG_SORT_IMPLICATIONS)
+
+# Recursive closure of the implication graph: one (tag_id, ancestor_id) row
+# per tag for every tag it transitively implies. UNION dedupes rows, so the
+# walk terminates on any graph.
+_ANCESTORS_CTE = (
+    "ancestors(tag_id, ancestor_id) AS ("
+    " SELECT tag_id, implies_tag_id FROM tag_implications"
+    " UNION"
+    " SELECT a.tag_id, ti.implies_tag_id FROM ancestors a"
+    " JOIN tag_implications ti ON ti.tag_id = a.ancestor_id"
+    ")"
+)
+
+# Descendants of one tag with their distance (1 = direct child); the two ?
+# bind parent_id and max_depth, so they come first in the parameter list.
+_DESCENDANTS_CTE = (
+    "descendants(tag_id, depth) AS ("
+    " SELECT tag_id, 1 FROM tag_implications WHERE implies_tag_id = ?"
+    " UNION"
+    " SELECT ti.tag_id, d.depth + 1 FROM descendants d"
+    " JOIN tag_implications ti ON ti.implies_tag_id = d.tag_id"
+    " WHERE d.depth < ?"
+    ")"
+)
+
+# Every descendant once, at its shortest distance from the parent.
+_CHILDREN_CTE = (
+    "children AS ("
+    " SELECT tag_id, MIN(depth) AS depth FROM descendants GROUP BY tag_id"
+    ")"
+)
 
 
 class TagsRepository(Repository):
@@ -144,12 +184,26 @@ class TagsRepository(Repository):
         return self._attach_usage_counts([dict(row) for row in cursor.fetchall()])
 
     def list_tags(self, query: Optional[str] = None, limit: Optional[int] = 50,
-                  offset: int = 0, category_id: Optional[int] = None) -> List[Dict]:
+                  offset: int = 0, category_id: Optional[int] = None,
+                  sort: str = TAG_SORT_USAGE) -> List[Dict]:
         """Get paginated tag list with category info and live usage count.
 
         Pass limit=None to return all tags without pagination. Sorting by
         usage requires counting every tag, so the aggregate over item_tags
         is computed once for the whole statement (~54ms at 100k items).
+
+        Args:
+            query: Optional name substring filter.
+            limit: Page size (None or 0 disables pagination).
+            offset: Page offset.
+            category_id: Optional category filter.
+            sort: One of TAG_SORT_ORDERS.
+
+        Returns:
+            Tag rows with category_name, category_color, usage_count.
+
+        Raises:
+            ValueError: If sort is not a known order.
         """
         conditions = []
         params = []
@@ -161,26 +215,140 @@ class TagsRepository(Repository):
             params.append(category_id)
 
         where = "WHERE " + " AND ".join(conditions) if conditions else ""
-        pagination = ""
-        if limit is not None and limit > 0:
-            pagination = "LIMIT ? OFFSET ?"
-            params.extend([limit, offset])
+        pagination, page_params = self._pagination(limit, offset)
 
-        sql = f"""
+        cte, join, order_by = self._sort_pieces(sort)
+        sql = self._listing_sql(
+            ctes=[cte] if cte else [],
+            joins=join,
+            where=where,
+            order_by=order_by,
+            pagination=pagination,
+        )
+        cursor = self._execute(sql, tuple(params + page_params))
+        return [dict(row) for row in cursor.fetchall()]
+
+    def list_child_tags(self, parent_id: int, max_depth: int = 1,
+                        limit: Optional[int] = 50, offset: int = 0,
+                        sort: str = TAG_SORT_USAGE) -> List[Dict]:
+        """List the tags that imply parent_id - its children in the graph.
+
+        Every descendant is listed once at its shortest distance (depth 1 =
+        a direct child). Rows come ordered by depth first, then by sort
+        within each level, and carry a depth column.
+
+        Args:
+            parent_id: The parent tag.
+            max_depth: Implication levels to descend (1 = direct children).
+            limit: Page size (None or 0 disables pagination).
+            offset: Page offset.
+            sort: One of TAG_SORT_ORDERS, applied within each depth level.
+
+        Returns:
+            Tag rows (see list_tags) plus depth.
+
+        Raises:
+            ValueError: If sort is not a known order.
+        """
+        cte, join, order_by = self._sort_pieces(sort)
+        pagination, page_params = self._pagination(limit, offset)
+        sql = self._listing_sql(
+            ctes=[_DESCENDANTS_CTE, _CHILDREN_CTE] + ([cte] if cte else []),
+            joins="JOIN children ch ON ch.tag_id = t.id " + join,
+            where="",
+            order_by=f"ch.depth, {order_by}",
+            pagination=pagination,
+            extra_select=", ch.depth AS depth",
+        )
+        # The CTE binds parent_id and max_depth ahead of LIMIT/OFFSET.
+        cursor = self._execute(
+            sql, (parent_id, max(max_depth, 1), *page_params)
+        )
+        return [dict(row) for row in cursor.fetchall()]
+
+    def count_child_tags(self, parent_id: int, max_depth: int = 1) -> int:
+        """Count the tags that imply parent_id down to max_depth levels.
+
+        Args:
+            parent_id: The parent tag.
+            max_depth: Implication levels to descend (1 = direct children).
+
+        Returns:
+            Number of distinct descendants.
+        """
+        cursor = self._execute(
+            f"WITH RECURSIVE {_DESCENDANTS_CTE}, {_CHILDREN_CTE} "
+            "SELECT COUNT(*) AS cnt FROM children",
+            (parent_id, max(max_depth, 1)),
+        )
+        row = cursor.fetchone()
+        return row["cnt"] if row else 0
+
+    def list_tag_ids(self, category_id: Optional[int] = None) -> List[int]:
+        """Get every tag id in a stable (ascending) order, for sampling.
+
+        Args:
+            category_id: Optional category filter.
+
+        Returns:
+            Sorted tag ids.
+        """
+        if category_id is None:
+            cursor = self._execute("SELECT id FROM tags ORDER BY id")
+        else:
+            cursor = self._execute(
+                "SELECT id FROM tags WHERE category_id = ? ORDER BY id",
+                (category_id,),
+            )
+        return [row["id"] for row in cursor.fetchall()]
+
+    @staticmethod
+    def _pagination(limit: Optional[int], offset: int) -> Tuple[str, List[int]]:
+        """LIMIT/OFFSET clause plus its parameters (empty when unpaged)."""
+        if limit is None or limit <= 0:
+            return "", []
+        return "LIMIT ? OFFSET ?", [limit, offset]
+
+    @staticmethod
+    def _sort_pieces(sort: str) -> Tuple[str, str, str]:
+        """SQL pieces of one sort order: (cte or '', extra join or '', ORDER BY).
+
+        Raises:
+            ValueError: If sort is not a known order.
+        """
+        if sort == TAG_SORT_IMPLICATIONS:
+            return (
+                _ANCESTORS_CTE,
+                "LEFT JOIN (SELECT tag_id, COUNT(*) AS cnt FROM ancestors "
+                "GROUP BY tag_id) p ON p.tag_id = t.id",
+                "COALESCE(p.cnt, 0) ASC, usage_count DESC, t.name",
+            )
+        if sort == TAG_SORT_NAME:
+            return "", "", "t.name"
+        if sort == TAG_SORT_USAGE:
+            return "", "", "usage_count DESC, t.name"
+        raise ValueError(f"unknown tag sort order: {sort}")
+
+    @staticmethod
+    def _listing_sql(ctes: List[str], joins: str, where: str, order_by: str,
+                     pagination: str, extra_select: str = "") -> str:
+        """Assemble a tag listing statement shared by list_tags and list_child_tags."""
+        with_clause = ("WITH RECURSIVE " + ", ".join(ctes)) if ctes else ""
+        return f"""
+            {with_clause}
             SELECT t.id, t.name, t.category_id, t.description, t.created_at,
                    c.name as category_name, c.color as category_color,
-                   COALESCE(a.cnt, 0) AS usage_count
+                   COALESCE(a.cnt, 0) AS usage_count{extra_select}
             FROM tags t
             LEFT JOIN tag_categories c ON t.category_id = c.id
             LEFT JOIN (
                 SELECT tag_id, COUNT(*) AS cnt FROM item_tags GROUP BY tag_id
             ) a ON a.tag_id = t.id
+            {joins}
             {where}
-            ORDER BY usage_count DESC, t.name
+            ORDER BY {order_by}
             {pagination}
         """
-        cursor = self._execute(sql, tuple(params))
-        return [dict(row) for row in cursor.fetchall()]
 
     def count_tags(self, query: Optional[str] = None, category_id: Optional[int] = None) -> int:
         """Count total tags (optionally filtered by query and category)."""

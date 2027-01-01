@@ -2,8 +2,8 @@
 File:   base.py
 Brief:  AI tool foundation - context, errors and tool definitions.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2027-01-01
+Version: v2.2.0
 
 Every tool executor receives a :class:`ToolContext` (the requesting user
 plus the session DEK) and the parsed arguments dict, and returns a
@@ -62,6 +62,10 @@ class ToolDef:
     executor: Callable[[dict, ToolContext], Union[str, Awaitable[str]]]
     category: str = "library"
     confirmation: str = "none"
+    # Tools built to return big pages (the tag lists: up to 500 rows) raise
+    # the per-result cap to this floor; None leaves the orchestrator's global
+    # TOOL_RESULT_LIMIT in charge. Never lowers a higher global cap.
+    result_limit: Optional[int] = None
     # Tools listed here are executed but never advertised to models whose
     # provider reports no tool support; reserved for future use.
     metadata: dict = field(default_factory=dict)

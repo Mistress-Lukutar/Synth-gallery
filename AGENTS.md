@@ -749,7 +749,30 @@ messages append to and that history replay walks.
   compact entries without the constant `type` field); `search_items` is
   paged the same way (`limit` 1–50, default 20, plus `offset` and
   `next_offset` — the model walks the whole `total` in pages instead of
-  seeing only the first page).
+  seeing only the first page). A `ToolDef` built for big pages may declare
+  `result_limit`, a floor ABOVE the global cap (never below it): the tag
+  listings use 65536 because 500 compact rows serialize to ~36k chars, which
+  the default cap would cut mid-JSON.
+- **Tag browsing** (category `tags`, confirmation `none`, all three
+  built-ins): `list_tags` is a paged finder (substring and/or category
+  filter; `id`/`name`/`category`/`usage_count` rows — descriptions and
+  edges stay with `get_tag_info`), `list_child_tags` walks the implication
+  tree DOWNWARD (children = the tags that imply the given one; `depth` 1 =
+  direct children, higher values add deeper descendants, each listed once
+  at its shortest distance with a `depth` field), and `random_tags` draws
+  `count` tags at random from a category. All three page with `offset`/
+  `limit` (max 500, `next_offset` + `note` on a partial page) and take
+  `sort`: `usage` (default, most used first), `name` or `implications` — a
+  generality ranking where the tag with the fewest parents comes first
+  (parents = the tags it transitively implies, counted by the recursive
+  `ancestors` CTE in `TagsRepository`; ties fall back to usage then name).
+  `random_tags` is reproducible: the id-sorted pool plus `random.Random(seed)`
+  make one seed one sample, so the result echoes `seed` and the model re-sends
+  it with `next_offset` to page the same draw (a new seed = a new draw).
+  Repository: `TagsRepository.list_tags(sort=)`, `list_child_tags` /
+  `count_child_tags` (recursive `descendants` CTE with `MIN(depth)`),
+  `list_tag_ids` (the sampling pool); sort vocabulary `TAG_SORT_ORDERS`.
+  Regression tests: `tests/integration/test_ai_tools_tags.py`.
 - **Suggestion feedback**: `record_tag_feedback` (category `tags`,
   confirmation `always`, Tagger + Curator) batch-records
   accepted/rejected verdicts on `get_tag_suggestions` output (accepting

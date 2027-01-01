@@ -2,8 +2,8 @@
 File:   registry.py
 Brief:  AI tool registry - the tools the chat model may call.
 Author: Mistress-Lukutar
-Date:   2026-10-27
-Version: v2.1.0
+Date:   2027-01-01
+Version: v2.2.0
 
 Every executor opens its own database connection (closed in ``finally``),
 scopes every query by the requesting user and returns a plain-text JSON
@@ -16,7 +16,9 @@ import base64
 import binascii
 import io
 import json
+import random
 import re
+import secrets
 import uuid
 from typing import Optional
 
@@ -36,6 +38,8 @@ from ....infrastructure.repositories import (
     TagFeedbackRepository,
     TagImplicationRepository,
     TagMutexRepository,
+    TAG_SORT_ORDERS,
+    TAG_SORT_USAGE,
     TagsRepository,
 )
 from ....infrastructure.services.encryption import EncryptionService
@@ -91,6 +95,50 @@ _NOTE_READ_MAX_CHARS = 6000
 _TAG_INFO_MAX_NAMES = 50
 # set_tag_descriptions batch size: one approval card covers the whole batch.
 _TAG_DESC_MAX_UPDATES = 25
+# Tag listings (list_tags / list_child_tags / random_tags): one page carries
+# up to 500 compact rows. json.dumps of such a page runs to ~36k chars -
+# above the global TOOL_RESULT_LIMIT (16k), which would cut the JSON
+# mid-page - so these tools declare a higher per-result floor instead.
+_TAG_LIST_MAX_LIMIT = 500
+_TAG_LIST_RESULT_LIMIT = 65536
+# random_tags: size of the drawn sample (paged like every list) and the
+# seed range that makes one draw reproducible across its pages.
+_RANDOM_TAG_COUNT_MAX = 2000
+_RANDOM_SEED_MAX = 2**31 - 1
+# list_child_tags: implication levels to descend. Real trees are a few
+# levels deep; the cap only bounds the recursive walk.
+_TAG_CHILD_MAX_DEPTH = 20
+
+# Shared parameter schemas of the tag listings (see _build_registry).
+_TAG_SORT_SCHEMA = {
+    "type": "string",
+    "enum": list(TAG_SORT_ORDERS),
+    "default": TAG_SORT_USAGE,
+    "description": (
+        "Row order: usage (most used first), name (A-Z) or implications "
+        "(fewest parent tags first, i.e. the most general concepts first)."
+    ),
+}
+_TAG_CATEGORY_SCHEMA = {
+    "type": "string",
+    "description": (
+        "Optional category filter: slug or name "
+        "(e.g. general, character, species, meta)."
+    ),
+}
+_TAG_OFFSET_SCHEMA = {
+    "type": "integer",
+    "minimum": 0,
+    "default": 0,
+    "description": "Page offset; echo next_offset from the previous result.",
+}
+_TAG_LIMIT_SCHEMA = {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": _TAG_LIST_MAX_LIMIT,
+    "default": 50,
+    "description": "Maximum tags per page.",
+}
 # Live EXIF probing decrypts the whole image into memory; skip huge files.
 _EXIF_PROBE_MAX_BYTES = 256 * 1024 * 1024
 # set_item_metadata guards: chunk keys stay short, the whole dict must not
@@ -351,6 +399,59 @@ def _resolve_category_id(tags_repo: TagsRepository, category_id) -> int:
     if tags_repo.get_category_by_id(cat_id) is None:
         raise ToolError(f"tag category {cat_id} not found")
     return cat_id
+
+
+def _resolve_category_ref(tags_repo: TagsRepository, value) -> Optional[dict]:
+    """Resolve an optional category argument given by slug or display name.
+
+    Returns:
+        The category row, or None when no filter was given.
+
+    Raises:
+        ToolError: If the slug/name matches no category.
+    """
+    ref = str(value or "").strip().lower()
+    if not ref:
+        return None
+    category = tags_repo.get_category_by_slug(ref)
+    if category is None:
+        matches = [c for c in tags_repo.get_categories() if c["name"].lower() == ref]
+        category = matches[0] if matches else None
+    if category is None:
+        raise ToolError(f"tag category '{ref}' not found")
+    return category
+
+
+def _tag_sort_arg(args: dict) -> str:
+    """Validate the shared ``sort`` argument of the tag listings."""
+    sort = str(args.get("sort") or TAG_SORT_USAGE).strip().lower()
+    if sort not in TAG_SORT_ORDERS:
+        raise ToolError(
+            f"invalid sort '{sort}'; expected one of: " + ", ".join(TAG_SORT_ORDERS)
+        )
+    return sort
+
+
+def _tag_list_entry(tag: dict) -> dict:
+    """One compact row of a tag listing - a finder, not a detail view.
+
+    Descriptions and implication edges are deliberately left to get_tag_info.
+    """
+    return {
+        "id": tag["id"],
+        "name": tag["name"],
+        "category": tag.get("category_name"),
+        "usage_count": tag.get("usage_count", 0),
+    }
+
+
+def _paged_result(total: int, offset: int, page_len: int, note: str) -> dict:
+    """Pagination envelope of a paged listing (total, offset, next_offset)."""
+    result = {"total": total, "offset": offset}
+    if offset + page_len < total:
+        result["next_offset"] = offset + page_len
+        result["note"] = note
+    return result
 
 
 def _require_dek(ctx: ToolContext) -> bytes:
@@ -1237,43 +1338,94 @@ async def _tool_read_note(args: dict, ctx: ToolContext) -> str:
 
 def _tool_list_tags(args: dict, ctx: ToolContext) -> str:
     query = args.get("query") or None
-    limit = _clamp_int(args.get("limit"), 1, 100, 50)
-    category_slug = str(args.get("category") or "").strip().lower() or None
+    offset = _clamp_int(args.get("offset"), 0, 10**9, 0)
+    limit = _clamp_int(args.get("limit"), 1, _TAG_LIST_MAX_LIMIT, 50)
+    sort = _tag_sort_arg(args)
 
     db = create_connection()
     try:
         tags_repo = TagsRepository(db)
-        category_id = None
-        if category_slug:
-            category = tags_repo.get_category_by_slug(category_slug)
-            if category is None:
-                matches = [
-                    c for c in tags_repo.get_categories()
-                    if c["name"].lower() == category_slug
-                ]
-                category = matches[0] if matches else None
-            if category is None:
-                raise ToolError(f"tag category '{category_slug}' not found")
-            category_id = category["id"]
-        items = tags_repo.list_tags(query=query, limit=limit, category_id=category_id)
+        category = _resolve_category_ref(tags_repo, args.get("category"))
+        category_id = category["id"] if category else None
+        items = tags_repo.list_tags(
+            query=query, limit=limit, offset=offset,
+            category_id=category_id, sort=sort,
+        )
         total = tags_repo.count_tags(query=query, category_id=category_id)
+    finally:
+        db.close()
+
+    result = {"tags": [_tag_list_entry(t) for t in items]}
+    result.update(_paged_result(
+        total, offset, len(items), "page through more tags with the next_offset"
+    ))
+    return json.dumps(result, ensure_ascii=False)
+
+
+def _tool_list_child_tags(args: dict, ctx: ToolContext) -> str:
+    offset = _clamp_int(args.get("offset"), 0, 10**9, 0)
+    limit = _clamp_int(args.get("limit"), 1, _TAG_LIST_MAX_LIMIT, 50)
+    sort = _tag_sort_arg(args)
+    max_depth = _clamp_int(args.get("depth"), 1, _TAG_CHILD_MAX_DEPTH, 1)
+
+    db = create_connection()
+    try:
+        tags_repo = TagsRepository(db)
+        parent = _resolve_tag_by_name(db, args.get("tag"))
+        items = tags_repo.list_child_tags(
+            parent["id"], max_depth=max_depth, limit=limit, offset=offset,
+            sort=sort,
+        )
+        total = tags_repo.count_child_tags(parent["id"], max_depth=max_depth)
     finally:
         db.close()
 
     tags = []
     for t in items:
-        entry = {
-            "id": t["id"],
-            "name": t["name"],
-            "category": t.get("category_name"),
-            "usage_count": t.get("usage_count", 0),
-        }
-        description = (t.get("description") or "").strip()
-        if description:
-            entry["description"] = description
+        entry = _tag_list_entry(t)
+        # Depth is constant (1) unless the walk descends past direct children.
+        if max_depth > 1:
+            entry["depth"] = t["depth"]
         tags.append(entry)
+    result = {"parent": parent["name"], "tags": tags}
+    result.update(_paged_result(
+        total, offset, len(items), "page through more tags with the next_offset"
+    ))
+    return json.dumps(result, ensure_ascii=False)
 
-    return json.dumps({"tags": tags, "total": total}, ensure_ascii=False)
+
+def _tool_random_tags(args: dict, ctx: ToolContext) -> str:
+    count = _clamp_int(args.get("count"), 1, _RANDOM_TAG_COUNT_MAX, 20)
+    offset = _clamp_int(args.get("offset"), 0, 10**9, 0)
+    # The sample size is the amount the model asked for; pages only carry it.
+    limit = _clamp_int(args.get("limit"), 1, _TAG_LIST_MAX_LIMIT, _TAG_LIST_MAX_LIMIT)
+    seed = _clamp_int(args.get("seed"), 0, _RANDOM_SEED_MAX, None)
+    if seed is None:
+        seed = secrets.randbelow(_RANDOM_SEED_MAX + 1)
+
+    db = create_connection()
+    try:
+        tags_repo = TagsRepository(db)
+        category = _resolve_category_ref(tags_repo, args.get("category"))
+        pool = tags_repo.list_tag_ids(category["id"] if category else None)
+        # The id-sorted pool plus a fixed seed make the draw reproducible,
+        # so every page of one sample is drawn from the same set of tags.
+        sample = random.Random(seed).sample(pool, min(count, len(pool)))
+        page_ids = sample[offset:offset + limit]
+        rows = {t["id"]: t for t in tags_repo.get_tags_by_ids(page_ids)}
+    finally:
+        db.close()
+
+    result = {
+        "tags": [_tag_list_entry(rows[tag_id]) for tag_id in page_ids],
+        "seed": seed,
+        "pool_total": len(pool),
+    }
+    result.update(_paged_result(
+        len(sample), offset, len(page_ids),
+        "more of this sample follows; echo next_offset AND seed",
+    ))
+    return json.dumps(result, ensure_ascii=False)
 
 
 def _tool_get_tag_info(args: dict, ctx: ToolContext) -> str:
@@ -1887,8 +2039,8 @@ def _tool_set_tag_descriptions(args: dict, ctx: ToolContext) -> str:
     return json.dumps({"updated": updated}, ensure_ascii=False)
 
 
-def _resolve_mutation_tag(db, name) -> dict:
-    """Resolve one tag name to its tag row for a mutating tool."""
+def _resolve_tag_by_name(db, name) -> dict:
+    """Resolve one tag name to its tag row; the tag must exist."""
     normalized = _normalize_tag_name(name)
     if not normalized:
         raise ToolError("tag name is required")
@@ -1960,7 +2112,7 @@ def _tool_update_tag(args: dict, ctx: ToolContext) -> str:
     db = create_connection()
     try:
         tags_repo = TagsRepository(db)
-        tag = _resolve_mutation_tag(db, args.get("name"))
+        tag = _resolve_tag_by_name(db, args.get("name"))
 
         # Field updates, validated before anything is written.
         updates: dict = {}
@@ -2070,7 +2222,7 @@ def _tool_delete_tag(args: dict, ctx: ToolContext) -> str:
 
     db = create_connection()
     try:
-        tag = _resolve_mutation_tag(db, args.get("name"))
+        tag = _resolve_tag_by_name(db, args.get("name"))
         impl_repo = TagImplicationRepository(db)
         affected_edges = (
             len(impl_repo.get_direct_implications([tag["id"]]).get(tag["id"], []))
@@ -2084,7 +2236,7 @@ def _tool_delete_tag(args: dict, ctx: ToolContext) -> str:
                         "mode 'remap' requires target: the tag that "
                         "replaces this one on all items"
                     )
-                target = _resolve_mutation_tag(db, target_raw)
+                target = _resolve_tag_by_name(db, target_raw)
                 _tag_service(db).remap_tag(tag["id"], target["id"])
             else:
                 target = None
@@ -3186,9 +3338,10 @@ def _build_registry() -> dict:
         ToolDef(
             name="list_tags",
             description=(
-                "Browse existing tags by name substring and/or category, "
-                "ordered by usage. To verify a known list of tag names use "
-                "get_tag_info with all names in one call instead."
+                "Browse tags by name substring and/or category as a compact "
+                "finder list (id, name, category, usage_count) - paged, up "
+                "to 500 per page. Descriptions and implication edges of "
+                "known tags come from get_tag_info instead."
             ),
             parameters_json_schema={
                 "type": "object",
@@ -3197,24 +3350,97 @@ def _build_registry() -> dict:
                         "type": "string",
                         "description": "Optional name substring filter.",
                     },
-                    "category": {
-                        "type": "string",
-                        "description": (
-                            "Optional category filter: slug or name "
-                            "(e.g. general, character, species, meta)."
-                        ),
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 100,
-                        "default": 50,
-                        "description": "Maximum tags to return.",
-                    },
+                    "category": _TAG_CATEGORY_SCHEMA,
+                    "sort": _TAG_SORT_SCHEMA,
+                    "offset": _TAG_OFFSET_SCHEMA,
+                    "limit": _TAG_LIMIT_SCHEMA,
                 },
             },
             executor=_tool_list_tags,
             category="tags",
+            result_limit=_TAG_LIST_RESULT_LIMIT,
+        ),
+        ToolDef(
+            name="list_child_tags",
+            description=(
+                "List the children of a tag in the implication tree: the "
+                "tags that imply it (dog is a child of canine). depth 1 "
+                "(default) lists direct children only; higher values also "
+                "include grandchildren and deeper descendants, each once at "
+                "its shortest distance. Paged and sorted like list_tags."
+            ),
+            parameters_json_schema={
+                "type": "object",
+                "properties": {
+                    "tag": {
+                        "type": "string",
+                        "description": (
+                            "Parent tag name, normalized like "
+                            "lower_case_with_underscores."
+                        ),
+                    },
+                    "depth": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": _TAG_CHILD_MAX_DEPTH,
+                        "default": 1,
+                        "description": (
+                            "Implication levels to descend (1 = direct "
+                            "children; 20 covers any real tree)."
+                        ),
+                    },
+                    "sort": _TAG_SORT_SCHEMA,
+                    "offset": _TAG_OFFSET_SCHEMA,
+                    "limit": _TAG_LIMIT_SCHEMA,
+                },
+                "required": ["tag"],
+            },
+            executor=_tool_list_child_tags,
+            category="tags",
+            result_limit=_TAG_LIST_RESULT_LIMIT,
+        ),
+        ToolDef(
+            name="random_tags",
+            description=(
+                "Pick count tags at random, optionally from one category - "
+                "for an unbiased sample to review or compare. The draw is "
+                "fixed by seed: the result echoes it, so pass the same seed "
+                "with next_offset to get the next page of the same sample, "
+                "or omit seed for a new draw."
+            ),
+            parameters_json_schema={
+                "type": "object",
+                "properties": {
+                    "category": _TAG_CATEGORY_SCHEMA,
+                    "count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": _RANDOM_TAG_COUNT_MAX,
+                        "default": 20,
+                        "description": (
+                            "How many tags to draw (the sample; paged like "
+                            "every list)."
+                        ),
+                    },
+                    "seed": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": _RANDOM_SEED_MAX,
+                        "description": (
+                            "Replays the sample drawn earlier with this "
+                            "seed; omit for a new random draw."
+                        ),
+                    },
+                    "offset": _TAG_OFFSET_SCHEMA,
+                    "limit": {
+                        **_TAG_LIMIT_SCHEMA,
+                        "default": _TAG_LIST_MAX_LIMIT,
+                    },
+                },
+            },
+            executor=_tool_random_tags,
+            category="tags",
+            result_limit=_TAG_LIST_RESULT_LIMIT,
         ),
         ToolDef(
             name="get_tag_info",
